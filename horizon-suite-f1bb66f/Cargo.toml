@@ -1,0 +1,13 @@
+[package]
+name = "mod-horizon-suite"
+version = "1.0.1"
+edition = "2024"
+license = "MIT"
+description = "All-in-one Horizon native utility & render suite (Freecam, AutoFish, X-Ray, Bridging, Gamma, NoFog, Player ESP)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
