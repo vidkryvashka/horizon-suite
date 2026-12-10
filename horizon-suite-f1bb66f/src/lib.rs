@@ -1,18 +1,22 @@
 //! Horizon Suite — unified client-side native utility and render mod for Horizon 26.3 (`f1bb66f`).
 //!
-//! Combines:
+//! Includes:
+//! - **Config Panel** (`panel`): dedicated dark-glass in-game GUI opened with **Right Shift**.
+//! - **Persistent Config** (`config`): automatically saved/loaded from `<game_folder>/config/horizon_suite.toml`.
 //! - **Freecam** (`freecam`): detached flying camera with mouse-wheel speed & noclip.
 //! - **AutoFish** (`autofish`): automatic bite detection, reeling, recasting, and rod protection.
-//! - **X-Ray** (`xray`): chunk-mesher block filtering with live category toggles.
+//! - **X-Ray** (`xray`): chunk-mesher block filtering with live category toggles (independent of Gamma).
 //! - **Bridging** (`bridging`): client-side reach-around block placement (multiplayer & singleplayer).
-//! - **Gamma** (`render`): configurable render-only fullbright (coordinated with X-Ray).
+//! - **Gamma** (`render`): working fullbright & configurable gamma boost on both singleplayer and multiplayer servers.
 //! - **NoFog** (`render`): configurable fog removal per fog type (atmospheric, water, lava, snow).
 //! - **Player ESP** (`render`): 3D wireframe boxes, translucent fills, crosshair tracers, and
 //!   optional forced name tags with configurable colors, range, thickness, and depth mode.
 
 mod autofish;
 mod bridging;
+mod config;
 mod freecam;
+mod panel;
 mod render;
 mod xray;
 
@@ -21,28 +25,27 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use autofish::{
-    Action as FishAction, BobberSnapshot, Controller as FishController,
-    DEFAULT_MIN_DURABILITY, DEFAULT_RECAST_DELAY, DEFAULT_REEL_DELAY, MAX_DURABILITY_LIMIT,
-    MAX_RECAST_DELAY, MAX_REEL_DELAY, MIN_DURABILITY_LIMIT, MIN_RECAST_DELAY, MIN_REEL_DELAY,
-    RodInfo, Settings as FishSettings, SoundCue, TickInput as FishTickInput, classify_sound,
+    Action as FishAction, BobberSnapshot, Controller as FishController, RodInfo, SoundCue,
+    TickInput as FishTickInput, classify_sound,
 };
+use config::{CONFIG_FILE_NAME, SuiteConfig};
 use mod_api::{
     self, BlockPart, BlockRenderVisibilityEvent, CameraPoseEvent, CameraType,
-    ClientDisconnectingEvent, ClientHost, ClientLevelUnloadEvent, ClientTickPostEvent, Flow,
-    FogType, Hand, Hooks, HostSide, InputKeyEvent, InteractionAttempt, InteractionKey,
-    InteractionKeyMappingTriggeredEvent, KeyAction, KeyRegistration, LoopContext,
+    ClientDisconnectingEvent, ClientHost, ClientLevelUnloadEvent, ClientTickPostEvent, ConfigPath,
+    DrawContext, Flow, FogType, Hand, Hooks, HostSide, InputKeyEvent, InteractionAttempt,
+    InteractionKey, InteractionKeyMappingTriggeredEvent, KeyAction, KeyRegistration, LoopContext,
     MouseScrollingEvent, MovementInputEvent, PlaySoundEvent, PlayerRef, Registrar,
     RegistrationContext, RenderFogEvent, RenderLevelStage, RenderLevelStageEvent,
-    RenderNameTagEvent, RenderPlayerPreEvent, RightClickItemEvent, SettingSpec, Text, WorldDepth,
-    WorldLine, WorldQuad,
+    RenderNameTagEvent, RenderPlayerPreEvent, RightClickItemEvent, ScreenClosingEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, Text,
+    WorldDepth, WorldLine, WorldQuad,
 };
+use panel::{PanelAction, PanelCanvas, PanelState};
 use render::{
-    ESP_DEFAULT_COLOR, ESP_DEFAULT_FILL_ALPHA, ESP_DEFAULT_LINE_WIDTH, ESP_DEFAULT_RANGE,
-    ESP_DEFAULT_SNEAK_COLOR, ESP_FILL_ALPHA_STEP, ESP_LINE_WIDTH_STEP, ESP_MAX_FILL_ALPHA,
-    ESP_MAX_LINE_WIDTH, ESP_MAX_RANGE, ESP_MIN_FILL_ALPHA, ESP_MIN_LINE_WIDTH, ESP_MIN_RANGE,
-    ESP_RANGE_STEP, EspSettings, FogKind, GAMMA_DEFAULT_LEVEL, GAMMA_MAX, GAMMA_MIN, GAMMA_STEP,
-    GammaController, GammaSettings, NOFOG_END, NOFOG_START, NoFogSettings, box_center, box_edges,
-    box_faces, desired_gamma_boost, fallback_player_box, pack_argb, tracer_origin, within_range,
+    EspSettings, FogKind, GammaCommand, GammaController, NOFOG_END, NOFOG_START, box_center,
+    box_edges, box_faces, desired_gamma, fallback_player_box, pack_argb, tracer_origin,
+    within_range,
 };
 use xray::{Settings as XraySettings, should_hide};
 
@@ -50,6 +53,7 @@ pub use freecam::turn;
 
 const ID: &str = "horizon_suite";
 
+const KEY_MENU: &str = "menu";
 const KEY_FREECAM: &str = "freecam_toggle";
 const KEY_AUTOFISH: &str = "autofish_toggle";
 const KEY_XRAY: &str = "xray_toggle";
@@ -57,6 +61,8 @@ const KEY_BRIDGING: &str = "bridging_toggle";
 const KEY_GAMMA: &str = "gamma_toggle";
 const KEY_NOFOG: &str = "nofog_toggle";
 const KEY_ESP: &str = "esp_toggle";
+
+const RIGHT_SHIFT_KEY: &str = "key.keyboard.right.shift";
 
 const MOVES: [&str; 7] = [
     "key.keyboard.w",
@@ -149,29 +155,34 @@ const XRAY_EXTRA_BLOCKS: &[&str] = &[
 ];
 
 struct SharedState {
+    config_loaded: bool,
+    cfg: SuiteConfig,
+    applied_xray: XraySettings,
     in_world: bool,
-    xray: XraySettings,
-    gamma_settings: GammaSettings,
     gamma_ctrl: GammaController,
-    nofog: NoFogSettings,
-    esp: EspSettings,
     seen_players: HashSet<u32>,
     fish: FishController,
     sounds: Vec<SoundCue>,
+    panel: PanelState,
+    close_panel_requested: bool,
+    toggle_freecam_requested: bool,
 }
 
 impl Default for SharedState {
     fn default() -> Self {
+        let cfg = SuiteConfig::default();
         Self {
+            config_loaded: false,
+            applied_xray: cfg.xray,
+            cfg,
             in_world: false,
-            xray: XraySettings::default(),
-            gamma_settings: GammaSettings::default(),
             gamma_ctrl: GammaController::default(),
-            nofog: NoFogSettings::default(),
-            esp: EspSettings::default(),
             seen_players: HashSet::new(),
             fish: FishController::default(),
             sounds: Vec::new(),
+            panel: PanelState::default(),
+            close_panel_requested: false,
+            toggle_freecam_requested: false,
         }
     }
 }
@@ -183,21 +194,110 @@ fn state() -> &'static Mutex<SharedState> {
     STATE.get_or_init(|| Mutex::new(SharedState::default()))
 }
 
-/// Mixin entrypoint called from `src/mixins/fullbright.rs` after `Game::hold_fullbright`.
-pub fn take_gamma_target(
-    fullbright_held: bool,
-    settings_gamma: f32,
-    renderer_gamma: Option<f32>,
-) -> Option<f32> {
-    let mut guard = state().lock().ok()?;
-    let target = desired_gamma_boost(
-        guard.in_world,
-        guard.gamma_settings,
-        guard.xray.wants_fullbright(),
-    );
+fn config_path() -> ConfigPath {
+    ConfigPath::new(CONFIG_FILE_NAME).expect("static config path is valid")
+}
+
+fn load_config_from_disk(host: &dyn ClientHost) -> Option<SuiteConfig> {
+    let path = config_path();
+    match host.config_files().read(&path) {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes);
+            Some(SuiteConfig::from_toml(&text))
+        }
+        Err(_) => None,
+    }
+}
+
+fn save_config_to_disk(host: &dyn ClientHost, cfg: &SuiteConfig) {
+    let path = config_path();
+    let content = cfg.to_toml();
+    if let Err(err) = host.config_files().write(&path, content.as_bytes()) {
+        eprintln!("[{ID}] failed to save config/{CONFIG_FILE_NAME}: {err:?}");
+    }
+}
+
+fn sync_atomics(cfg: &SuiteConfig) {
+    BRIDGING_ENABLED.store(cfg.bridging_enabled, Ordering::Relaxed);
+}
+
+fn ensure_config_loaded(host: &dyn ClientHost, guard: &mut SharedState) {
+    if guard.config_loaded {
+        return;
+    }
+    guard.config_loaded = true;
+    if let Some(loaded) = load_config_from_disk(host) {
+        guard.cfg = loaded;
+    } else {
+        save_config_to_disk(host, &guard.cfg);
+    }
+    sync_atomics(&guard.cfg);
+}
+
+fn apply_panel_action(host: &dyn ClientHost, action: PanelAction, guard: &mut SharedState) {
+    if action.reset_defaults {
+        guard.cfg = SuiteConfig::default();
+        sync_atomics(&guard.cfg);
+        save_config_to_disk(host, &guard.cfg);
+    } else if action.reload_now {
+        if let Some(loaded) = load_config_from_disk(host) {
+            guard.cfg = loaded;
+            sync_atomics(&guard.cfg);
+        }
+    } else if action.config_changed || action.save_now {
+        sync_atomics(&guard.cfg);
+        save_config_to_disk(host, &guard.cfg);
+    }
+
+    if action.close_panel {
+        guard.close_panel_requested = true;
+    }
+    if action.toggle_freecam {
+        guard.toggle_freecam_requested = true;
+    }
+}
+
+/// Mixin entrypoint called from `src/mixins/fullbright.rs` right after `Game::hold_fullbright`.
+pub fn take_gamma_command(settings_gamma: f32, renderer_gamma: Option<f32>) -> GammaCommand {
+    let Ok(mut guard) = state().lock() else {
+        return GammaCommand::default();
+    };
+    let target = desired_gamma(guard.in_world, guard.cfg.gamma);
     guard
         .gamma_ctrl
-        .next_gamma(target, fullbright_held, settings_gamma, renderer_gamma)
+        .next_command(target, settings_gamma, renderer_gamma)
+}
+
+struct DrawContextCanvas<'a>(&'a mut dyn DrawContext);
+
+impl PanelCanvas for DrawContextCanvas<'_> {
+    fn size(&self) -> [f32; 2] {
+        self.0.size()
+    }
+
+    fn fill(&mut self, rect: [f32; 4], argb: u32) {
+        self.0.fill(rect, argb);
+    }
+
+    fn fill_gradient(&mut self, rect: [f32; 4], top_argb: u32, bottom_argb: u32) {
+        self.0.fill_gradient(rect, top_argb, bottom_argb);
+    }
+
+    fn text(&mut self, text: &str, at: [f32; 2], argb: u32, shadow: bool) {
+        self.0.text(text, at, argb, shadow);
+    }
+
+    fn text_width(&self, text: &str) -> f32 {
+        self.0.text_width(text)
+    }
+
+    fn push_clip(&mut self, rect: [f32; 4]) {
+        let _ = self.0.push_clip(rect);
+    }
+
+    fn pop_clip(&mut self) {
+        let _ = self.0.pop_clip();
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -212,8 +312,8 @@ impl BlockPart for XrayPart {
     ) {
         let settings = state()
             .lock()
-            .map(|g| g.xray)
-            .unwrap_or_else(|_| read_xray_settings(host));
+            .map(|g| g.cfg.xray)
+            .unwrap_or_default();
         if !settings.enabled {
             event.hidden = false;
             return;
@@ -226,122 +326,19 @@ impl BlockPart for XrayPart {
 #[derive(Default)]
 struct Mod;
 
-fn read_chat_feedback(host: &dyn ClientHost) -> bool {
-    host.setting_bool("chat_feedback").unwrap_or(true)
-}
-
-fn read_freecam_settings(host: &dyn ClientHost) -> freecam::Settings {
-    freecam::Settings::new(
-        host.setting_bool("freecam.noclip").unwrap_or(true),
-        host.setting_f64("freecam.speed")
-            .unwrap_or(freecam::DEFAULT_SPEED),
-    )
-}
-
-fn read_autofish_settings(host: &dyn ClientHost, chat_feedback: bool) -> FishSettings {
-    FishSettings {
-        enabled: host.setting_bool("autofish.enabled").unwrap_or(true),
-        recast: host.setting_bool("autofish.recast").unwrap_or(true),
-        reel_delay: FishSettings::clamp_ticks(
-            host.setting_f64("autofish.reel_delay")
-                .unwrap_or(DEFAULT_REEL_DELAY),
-            MIN_REEL_DELAY,
-            MAX_REEL_DELAY,
-            DEFAULT_REEL_DELAY,
-        ),
-        recast_delay: FishSettings::clamp_ticks(
-            host.setting_f64("autofish.recast_delay")
-                .unwrap_or(DEFAULT_RECAST_DELAY),
-            MIN_RECAST_DELAY,
-            MAX_RECAST_DELAY,
-            DEFAULT_RECAST_DELAY,
-        ),
-        protect_rod: host.setting_bool("autofish.protect_rod").unwrap_or(true),
-        min_durability: FishSettings::clamp_ticks(
-            host.setting_f64("autofish.min_durability")
-                .unwrap_or(DEFAULT_MIN_DURABILITY),
-            MIN_DURABILITY_LIMIT,
-            MAX_DURABILITY_LIMIT,
-            DEFAULT_MIN_DURABILITY,
-        ),
-        detect_motion: host.setting_bool("autofish.detect_motion").unwrap_or(true),
-        chat_feedback,
-    }
-}
-
-fn read_xray_settings(host: &dyn ClientHost) -> XraySettings {
-    XraySettings {
-        enabled: host.setting_bool("xray.enabled").unwrap_or(false),
-        fullbright: host.setting_bool("xray.fullbright").unwrap_or(true),
-        show_valuable_ores: host.setting_bool("xray.valuable_ores").unwrap_or(true),
-        show_common_ores: host.setting_bool("xray.common_ores").unwrap_or(true),
-        show_spawners: host.setting_bool("xray.spawners").unwrap_or(true),
-        show_containers: host.setting_bool("xray.containers").unwrap_or(true),
-        show_portals: host.setting_bool("xray.portals").unwrap_or(true),
-        show_fluids: host.setting_bool("xray.fluids").unwrap_or(false),
-        show_redstone: host.setting_bool("xray.redstone").unwrap_or(false),
-        show_structures: host.setting_bool("xray.structures").unwrap_or(false),
-    }
-}
-
-fn read_gamma_settings(host: &dyn ClientHost) -> GammaSettings {
-    GammaSettings {
-        enabled: host.setting_bool("gamma.enabled").unwrap_or(false),
-        level: GammaSettings::clamp_level(
-            host.setting_f64("gamma.level")
-                .unwrap_or(GAMMA_DEFAULT_LEVEL),
-        ),
-    }
-}
-
-fn read_nofog_settings(host: &dyn ClientHost) -> NoFogSettings {
-    NoFogSettings {
-        enabled: host.setting_bool("nofog.enabled").unwrap_or(false),
-        atmospheric: host.setting_bool("nofog.atmospheric").unwrap_or(true),
-        water: host.setting_bool("nofog.water").unwrap_or(true),
-        lava: host.setting_bool("nofog.lava").unwrap_or(true),
-        powder_snow: host.setting_bool("nofog.powder_snow").unwrap_or(true),
-    }
-}
-
-fn read_esp_settings(host: &dyn ClientHost) -> EspSettings {
-    EspSettings {
-        enabled: host.setting_bool("esp.enabled").unwrap_or(false),
-        show_box: host.setting_bool("esp.box").unwrap_or(true),
-        show_fill: host.setting_bool("esp.fill").unwrap_or(true),
-        show_tracers: host.setting_bool("esp.tracers").unwrap_or(false),
-        through_walls: host.setting_bool("esp.through_walls").unwrap_or(true),
-        force_nametags: host.setting_bool("esp.nametags").unwrap_or(true),
-        show_self: host.setting_bool("esp.show_self").unwrap_or(false),
-        range: EspSettings::clamp_range(host.setting_f64("esp.range").unwrap_or(ESP_DEFAULT_RANGE)),
-        line_width: EspSettings::clamp_line_width(
-            host.setting_f64("esp.line_width")
-                .unwrap_or(ESP_DEFAULT_LINE_WIDTH),
-        ),
-        fill_alpha: EspSettings::clamp_fill_alpha(
-            host.setting_f64("esp.fill_alpha")
-                .unwrap_or(ESP_DEFAULT_FILL_ALPHA),
-        ),
-        color: host.setting_color("esp.color").unwrap_or(ESP_DEFAULT_COLOR),
-        sneak_color: host
-            .setting_color("esp.sneak_color")
-            .unwrap_or(ESP_DEFAULT_SNEAK_COLOR),
-    }
-}
-
 fn notify(host: &mut dyn ClientHost, enabled: bool, message: &str) {
     if enabled {
         let _ = host.chat_line(Text::literal(message));
     }
 }
 
-fn enter_freecam(host: &mut dyn ClientHost) {
+fn enter_freecam(host: &mut dyn ClientHost, settings: freecam::Settings) {
     let Some(camera) = host.camera() else { return };
     let view = VIEWS
         .iter()
         .position(|v| *v == host.camera_type())
         .unwrap_or(0) as u8;
-    freecam::set_settings(read_freecam_settings(host));
+    freecam::set_settings(settings);
     freecam::start(camera.position, camera.yaw, camera.pitch, view);
     host.set_camera_type(CameraType::ThirdPersonBack);
 }
@@ -426,6 +423,9 @@ fn reset_world_state() {
         guard.seen_players.clear();
         guard.fish.reset();
         guard.sounds.clear();
+        guard.close_panel_requested = false;
+        guard.toggle_freecam_requested = false;
+        guard.panel.on_close();
     }
 }
 
@@ -576,6 +576,7 @@ fn draw_player_esp(
 impl Hooks for Mod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         let keys = [
+            KeyRegistration::new(KEY_MENU, RIGHT_SHIFT_KEY).label("key.horizon_suite.menu"),
             KeyRegistration::new(KEY_FREECAM, "key.keyboard.u")
                 .label("key.horizon_suite.freecam_toggle"),
             KeyRegistration::new(KEY_AUTOFISH, "key.keyboard.k")
@@ -593,207 +594,6 @@ impl Hooks for Mod {
         ];
         for key in keys {
             r.register_key_mapping(key);
-        }
-
-        let specs = [
-            // General
-            SettingSpec::toggle("chat_feedback", "horizon_suite.setting.chat_feedback", true),
-            // Freecam
-            SettingSpec::toggle("freecam.noclip", "horizon_suite.setting.freecam.noclip", true),
-            SettingSpec::range(
-                "freecam.speed",
-                "horizon_suite.setting.freecam.speed",
-                freecam::MIN_SPEED,
-                freecam::MAX_SPEED,
-                freecam::SPEED_STEP,
-                freecam::DEFAULT_SPEED,
-            ),
-            // AutoFish
-            SettingSpec::toggle(
-                "autofish.enabled",
-                "horizon_suite.setting.autofish.enabled",
-                true,
-            ),
-            SettingSpec::toggle(
-                "autofish.recast",
-                "horizon_suite.setting.autofish.recast",
-                true,
-            ),
-            SettingSpec::range(
-                "autofish.reel_delay",
-                "horizon_suite.setting.autofish.reel_delay",
-                MIN_REEL_DELAY,
-                MAX_REEL_DELAY,
-                1.0,
-                DEFAULT_REEL_DELAY,
-            ),
-            SettingSpec::range(
-                "autofish.recast_delay",
-                "horizon_suite.setting.autofish.recast_delay",
-                MIN_RECAST_DELAY,
-                MAX_RECAST_DELAY,
-                1.0,
-                DEFAULT_RECAST_DELAY,
-            ),
-            SettingSpec::toggle(
-                "autofish.protect_rod",
-                "horizon_suite.setting.autofish.protect_rod",
-                true,
-            ),
-            SettingSpec::range(
-                "autofish.min_durability",
-                "horizon_suite.setting.autofish.min_durability",
-                MIN_DURABILITY_LIMIT,
-                MAX_DURABILITY_LIMIT,
-                1.0,
-                DEFAULT_MIN_DURABILITY,
-            ),
-            SettingSpec::toggle(
-                "autofish.detect_motion",
-                "horizon_suite.setting.autofish.detect_motion",
-                true,
-            ),
-            // X-Ray
-            SettingSpec::toggle("xray.enabled", "horizon_suite.setting.xray.enabled", false),
-            SettingSpec::toggle(
-                "xray.fullbright",
-                "horizon_suite.setting.xray.fullbright",
-                true,
-            ),
-            SettingSpec::toggle(
-                "xray.valuable_ores",
-                "horizon_suite.setting.xray.valuable_ores",
-                true,
-            ),
-            SettingSpec::toggle(
-                "xray.common_ores",
-                "horizon_suite.setting.xray.common_ores",
-                true,
-            ),
-            SettingSpec::toggle(
-                "xray.spawners",
-                "horizon_suite.setting.xray.spawners",
-                true,
-            ),
-            SettingSpec::toggle(
-                "xray.containers",
-                "horizon_suite.setting.xray.containers",
-                true,
-            ),
-            SettingSpec::toggle(
-                "xray.portals",
-                "horizon_suite.setting.xray.portals",
-                true,
-            ),
-            SettingSpec::toggle(
-                "xray.fluids",
-                "horizon_suite.setting.xray.fluids",
-                false,
-            ),
-            SettingSpec::toggle(
-                "xray.redstone",
-                "horizon_suite.setting.xray.redstone",
-                false,
-            ),
-            SettingSpec::toggle(
-                "xray.structures",
-                "horizon_suite.setting.xray.structures",
-                false,
-            ),
-            // Bridging
-            SettingSpec::toggle(
-                "bridging.enabled",
-                "horizon_suite.setting.bridging.enabled",
-                true,
-            ),
-            // Gamma
-            SettingSpec::toggle(
-                "gamma.enabled",
-                "horizon_suite.setting.gamma.enabled",
-                false,
-            ),
-            SettingSpec::range(
-                "gamma.level",
-                "horizon_suite.setting.gamma.level",
-                GAMMA_MIN,
-                GAMMA_MAX,
-                GAMMA_STEP,
-                GAMMA_DEFAULT_LEVEL,
-            ),
-            // NoFog
-            SettingSpec::toggle(
-                "nofog.enabled",
-                "horizon_suite.setting.nofog.enabled",
-                false,
-            ),
-            SettingSpec::toggle(
-                "nofog.atmospheric",
-                "horizon_suite.setting.nofog.atmospheric",
-                true,
-            ),
-            SettingSpec::toggle("nofog.water", "horizon_suite.setting.nofog.water", true),
-            SettingSpec::toggle("nofog.lava", "horizon_suite.setting.nofog.lava", true),
-            SettingSpec::toggle(
-                "nofog.powder_snow",
-                "horizon_suite.setting.nofog.powder_snow",
-                true,
-            ),
-            // Player ESP
-            SettingSpec::toggle("esp.enabled", "horizon_suite.setting.esp.enabled", false),
-            SettingSpec::toggle("esp.box", "horizon_suite.setting.esp.box", true),
-            SettingSpec::toggle("esp.fill", "horizon_suite.setting.esp.fill", true),
-            SettingSpec::toggle("esp.tracers", "horizon_suite.setting.esp.tracers", false),
-            SettingSpec::toggle(
-                "esp.through_walls",
-                "horizon_suite.setting.esp.through_walls",
-                true,
-            ),
-            SettingSpec::toggle("esp.nametags", "horizon_suite.setting.esp.nametags", true),
-            SettingSpec::toggle(
-                "esp.show_self",
-                "horizon_suite.setting.esp.show_self",
-                false,
-            ),
-            SettingSpec::range(
-                "esp.range",
-                "horizon_suite.setting.esp.range",
-                ESP_MIN_RANGE,
-                ESP_MAX_RANGE,
-                ESP_RANGE_STEP,
-                ESP_DEFAULT_RANGE,
-            ),
-            SettingSpec::range(
-                "esp.line_width",
-                "horizon_suite.setting.esp.line_width",
-                ESP_MIN_LINE_WIDTH,
-                ESP_MAX_LINE_WIDTH,
-                ESP_LINE_WIDTH_STEP,
-                ESP_DEFAULT_LINE_WIDTH,
-            ),
-            SettingSpec::range(
-                "esp.fill_alpha",
-                "horizon_suite.setting.esp.fill_alpha",
-                ESP_MIN_FILL_ALPHA,
-                ESP_MAX_FILL_ALPHA,
-                ESP_FILL_ALPHA_STEP,
-                ESP_DEFAULT_FILL_ALPHA,
-            ),
-            SettingSpec::color(
-                "esp.color",
-                "horizon_suite.setting.esp.color",
-                ESP_DEFAULT_COLOR,
-            ),
-            SettingSpec::color(
-                "esp.sneak_color",
-                "horizon_suite.setting.esp.sneak_color",
-                ESP_DEFAULT_SNEAK_COLOR,
-            ),
-        ];
-
-        for spec in specs {
-            if let Err(error) = r.register_setting(spec) {
-                eprintln!("[{ID}] setting refused: {error:?}");
-            }
         }
 
         for tag in XRAY_BLOCK_TAGS {
@@ -862,7 +662,10 @@ impl Hooks for Mod {
         }
         match freecam::wheel(steps as f32) {
             Some(changed) => {
-                host.set_setting(ID, "freecam.speed", &changed.speed.to_string());
+                if let Ok(mut guard) = state().lock() {
+                    guard.cfg.freecam = changed;
+                    save_config_to_disk(&*host, &guard.cfg);
+                }
                 Flow::Cancel
             }
             None => Flow::Continue,
@@ -897,7 +700,10 @@ impl Hooks for Mod {
 
         // Client-side bridging assist (works on multiplayer servers without a server mod).
         if BRIDGING_ENABLED.load(Ordering::Relaxed)
-            && matches!(event.attempt, InteractionAttempt::Press | InteractionAttempt::Held)
+            && matches!(
+                event.attempt,
+                InteractionAttempt::Press | InteractionAttempt::Held
+            )
             && bridging::support::on_client_use(host)
         {
             return Flow::Cancel;
@@ -925,11 +731,136 @@ impl Hooks for Mod {
         Flow::Continue
     }
 
-    fn render_fog(&self, host: &dyn ClientHost, event: &mut RenderFogEvent<'_>) {
+    // --- Custom Right Shift Config Panel Screen Hooks ---
+
+    fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+        if host.mod_screen() != Some(ID) {
+            return;
+        }
+        let _ = host.apply_screen_blur();
+        let Ok(mut guard) = state().lock() else {
+            return;
+        };
+        ensure_config_loaded(host, &mut guard);
+        let cfg_snapshot = guard.cfg.clone();
+        let fc_active = freecam::active();
+        let mut canvas = DrawContextCanvas(event.draw);
+        guard
+            .panel
+            .render(&mut canvas, event.screen.mouse, &cfg_snapshot, fc_active);
+    }
+
+    fn screen_mouse_button_pressed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseButtonPressedPreEvent<'_>,
+    ) -> Flow {
+        if host.mod_screen() != Some(ID) {
+            return Flow::Continue;
+        }
+        let Ok(mut guard) = state().lock() else {
+            return Flow::Cancel;
+        };
+        ensure_config_loaded(host, &mut guard);
+        let fc_active = freecam::active();
+        let mut cfg = guard.cfg.clone();
+        let action = guard
+            .panel
+            .mouse_pressed(event.screen.mouse, event.button, &mut cfg, fc_active);
+        guard.cfg = cfg;
+        apply_panel_action(host, action, &mut guard);
+        if action.consumed {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn screen_mouse_dragged_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseDraggedPreEvent<'_>,
+    ) -> Flow {
+        if host.mod_screen() != Some(ID) {
+            return Flow::Continue;
+        }
+        let Ok(mut guard) = state().lock() else {
+            return Flow::Cancel;
+        };
+        let fc_active = freecam::active();
+        let mut cfg = guard.cfg.clone();
+        let action = guard
+            .panel
+            .mouse_dragged(event.screen.mouse, &mut cfg, fc_active);
+        guard.cfg = cfg;
+        apply_panel_action(host, action, &mut guard);
+        Flow::Cancel
+    }
+
+    fn screen_mouse_button_released_pre(
+        &self,
+        host: &dyn ClientHost,
+        _: &mut ScreenMouseButtonReleasedPreEvent<'_>,
+    ) -> Flow {
+        if host.mod_screen() != Some(ID) {
+            return Flow::Continue;
+        }
+        if let Ok(mut guard) = state().lock() {
+            let _ = guard.panel.mouse_released();
+        }
+        Flow::Cancel
+    }
+
+    fn screen_mouse_scrolled_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseScrolledPreEvent<'_>,
+    ) -> Flow {
+        if host.mod_screen() != Some(ID) {
+            return Flow::Continue;
+        }
+        if let Ok(mut guard) = state().lock() {
+            let cfg_snapshot = guard.cfg.clone();
+            let _ = guard
+                .panel
+                .mouse_scrolled(event.scroll[1], &cfg_snapshot, freecam::active());
+        }
+        Flow::Cancel
+    }
+
+    fn screen_key_pressed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenKeyPressedPreEvent<'_>,
+    ) -> Flow {
+        if host.mod_screen() != Some(ID) {
+            return Flow::Continue;
+        }
+        if !event.repeat && event.key == RIGHT_SHIFT_KEY {
+            if let Ok(mut guard) = state().lock() {
+                guard.close_panel_requested = true;
+            }
+            return Flow::Cancel;
+        }
+        Flow::Continue
+    }
+
+    fn screen_closing(&self, host: &dyn ClientHost, _: &mut ScreenClosingEvent<'_>) {
+        if host.mod_screen() == Some(ID)
+            && let Ok(mut guard) = state().lock()
+        {
+            guard.panel.on_close();
+            guard.close_panel_requested = false;
+        }
+    }
+
+    // --- Render Hooks (NoFog & Player ESP) ---
+
+    fn render_fog(&self, _: &dyn ClientHost, event: &mut RenderFogEvent<'_>) {
         let nofog = state()
             .lock()
-            .map(|g| g.nofog)
-            .unwrap_or_else(|_| read_nofog_settings(host));
+            .map(|g| g.cfg.nofog)
+            .unwrap_or_default();
         if nofog.clears(map_fog_kind(event.fog_type)) {
             event.fog.environmental_start = NOFOG_START;
             event.fog.environmental_end = NOFOG_END;
@@ -953,11 +884,11 @@ impl Hooks for Mod {
         Flow::Continue
     }
 
-    fn render_name_tag(&self, host: &dyn ClientHost, event: &mut RenderNameTagEvent<'_>) {
+    fn render_name_tag(&self, _: &dyn ClientHost, event: &mut RenderNameTagEvent<'_>) {
         let (esp, is_seen) = state()
             .lock()
-            .map(|g| (g.esp, g.seen_players.contains(&event.entity_id)))
-            .unwrap_or_else(|_| (read_esp_settings(host), false));
+            .map(|g| (g.cfg.esp, g.seen_players.contains(&event.entity_id)))
+            .unwrap_or_default();
         if esp.enabled && esp.force_nametags && (event.kind == PLAYER_KIND_ID || is_seen) {
             event.visible = true;
         }
@@ -968,28 +899,57 @@ impl Hooks for Mod {
             return;
         }
         let (esp, seen_players) = match state().lock() {
-            Ok(g) => (g.esp, g.seen_players.clone()),
-            Err(_) => (read_esp_settings(host), HashSet::new()),
+            Ok(g) => (g.cfg.esp, g.seen_players.clone()),
+            Err(_) => (EspSettings::default(), HashSet::new()),
         };
         draw_player_esp(host, event, esp, &seen_players);
     }
 
-    fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
-        let chat_feedback = read_chat_feedback(&*host);
-        let mut fish_settings = read_autofish_settings(&*host, chat_feedback);
-        let mut xray_settings = read_xray_settings(&*host);
-        let mut bridging_enabled = host.setting_bool("bridging.enabled").unwrap_or(true);
-        let mut gamma_settings = read_gamma_settings(&*host);
-        let mut nofog_settings = read_nofog_settings(&*host);
-        let mut esp_settings = read_esp_settings(&*host);
+    // --- Client Tick ---
 
-        // 1. Handle toggle hotkeys
+    fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
+        // 0. Ensure config loaded from <game_folder>/config/horizon_suite.toml & tick panel status.
+        let (mut close_req, mut fc_toggle_req, mut cfg) = {
+            let Ok(mut guard) = state().lock() else {
+                return;
+            };
+            ensure_config_loaded(&*host, &mut guard);
+            guard.panel.tick();
+            let close = std::mem::take(&mut guard.close_panel_requested);
+            let fc = std::mem::take(&mut guard.toggle_freecam_requested);
+            (close, fc, guard.cfg.clone())
+        };
+
+        // Handle Right Shift panel open/close
+        while host.consume_click(ID, KEY_MENU) {
+            if host.mod_screen() == Some(ID) {
+                close_req = true;
+            } else if host.mod_screen_open(ID)
+                && let Ok(mut guard) = state().lock()
+            {
+                guard.panel.on_open();
+            }
+        }
+        if close_req {
+            host.mod_screen_close(ID);
+            if let Ok(mut guard) = state().lock() {
+                guard.panel.on_close();
+            }
+        }
+
+        // 1. Handle module toggle hotkeys
+        let mut cfg_dirty = false;
+        let chat_feedback = cfg.chat_feedback;
+
         while host.consume_click(ID, KEY_FREECAM) {
+            fc_toggle_req = true;
+        }
+        if fc_toggle_req {
             if freecam::active() {
                 exit_freecam(host);
                 notify(host, chat_feedback, "[Suite] Freecam: OFF");
             } else {
-                enter_freecam(host);
+                enter_freecam(host, cfg.freecam);
                 if freecam::active() {
                     notify(host, chat_feedback, "[Suite] Freecam: ON");
                 }
@@ -997,16 +957,12 @@ impl Hooks for Mod {
         }
 
         while host.consume_click(ID, KEY_AUTOFISH) {
-            fish_settings.enabled = !fish_settings.enabled;
-            host.set_setting(
-                ID,
-                "autofish.enabled",
-                if fish_settings.enabled { "true" } else { "false" },
-            );
+            cfg.autofish.enabled = !cfg.autofish.enabled;
+            cfg_dirty = true;
             notify(
                 host,
                 chat_feedback,
-                if fish_settings.enabled {
+                if cfg.autofish.enabled {
                     "[Suite] AutoFish: ON"
                 } else {
                     "[Suite] AutoFish: OFF"
@@ -1015,16 +971,12 @@ impl Hooks for Mod {
         }
 
         while host.consume_click(ID, KEY_XRAY) {
-            xray_settings.enabled = !xray_settings.enabled;
-            host.set_setting(
-                ID,
-                "xray.enabled",
-                if xray_settings.enabled { "true" } else { "false" },
-            );
+            cfg.xray.enabled = !cfg.xray.enabled;
+            cfg_dirty = true;
             notify(
                 host,
                 chat_feedback,
-                if xray_settings.enabled {
+                if cfg.xray.enabled {
                     "[Suite] X-Ray: ON"
                 } else {
                     "[Suite] X-Ray: OFF"
@@ -1033,16 +985,12 @@ impl Hooks for Mod {
         }
 
         while host.consume_click(ID, KEY_BRIDGING) {
-            bridging_enabled = !bridging_enabled;
-            host.set_setting(
-                ID,
-                "bridging.enabled",
-                if bridging_enabled { "true" } else { "false" },
-            );
+            cfg.bridging_enabled = !cfg.bridging_enabled;
+            cfg_dirty = true;
             notify(
                 host,
                 chat_feedback,
-                if bridging_enabled {
+                if cfg.bridging_enabled {
                     "[Suite] Bridging: ON"
                 } else {
                     "[Suite] Bridging: OFF"
@@ -1051,14 +999,14 @@ impl Hooks for Mod {
         }
 
         while host.consume_click(ID, KEY_GAMMA) {
-            gamma_settings.enabled = !gamma_settings.enabled;
-            host.set_setting(
-                ID,
-                "gamma.enabled",
-                if gamma_settings.enabled { "true" } else { "false" },
-            );
-            let msg = if gamma_settings.enabled {
-                format!("[Suite] Gamma: ON ({:.0}%)", gamma_settings.level * 100.0)
+            cfg.gamma.enabled = !cfg.gamma.enabled;
+            cfg_dirty = true;
+            let msg = if cfg.gamma.enabled {
+                if cfg.gamma.fullbright {
+                    "[Suite] Gamma: ON (Fullbright)".to_owned()
+                } else {
+                    format!("[Suite] Gamma: ON ({:.1}x)", cfg.gamma.level)
+                }
             } else {
                 "[Suite] Gamma: OFF".to_owned()
             };
@@ -1066,16 +1014,12 @@ impl Hooks for Mod {
         }
 
         while host.consume_click(ID, KEY_NOFOG) {
-            nofog_settings.enabled = !nofog_settings.enabled;
-            host.set_setting(
-                ID,
-                "nofog.enabled",
-                if nofog_settings.enabled { "true" } else { "false" },
-            );
+            cfg.nofog.enabled = !cfg.nofog.enabled;
+            cfg_dirty = true;
             notify(
                 host,
                 chat_feedback,
-                if nofog_settings.enabled {
+                if cfg.nofog.enabled {
                     "[Suite] NoFog: ON"
                 } else {
                     "[Suite] NoFog: OFF"
@@ -1084,16 +1028,12 @@ impl Hooks for Mod {
         }
 
         while host.consume_click(ID, KEY_ESP) {
-            esp_settings.enabled = !esp_settings.enabled;
-            host.set_setting(
-                ID,
-                "esp.enabled",
-                if esp_settings.enabled { "true" } else { "false" },
-            );
+            cfg.esp.enabled = !cfg.esp.enabled;
+            cfg_dirty = true;
             notify(
                 host,
                 chat_feedback,
-                if esp_settings.enabled {
+                if cfg.esp.enabled {
                     "[Suite] Player ESP: ON"
                 } else {
                     "[Suite] Player ESP: OFF"
@@ -1101,26 +1041,33 @@ impl Hooks for Mod {
             );
         }
 
-        BRIDGING_ENABLED.store(bridging_enabled, Ordering::Relaxed);
+        // 2. Persist hotkey changes & refresh X-Ray chunk visibility when needed
+        if cfg_dirty {
+            sync_atomics(&cfg);
+            save_config_to_disk(&*host, &cfg);
+        }
 
-        // 2. Sync render & X-Ray settings, refreshing chunk visibility when needed
         let in_world = host.local_player().is_some();
         let needs_xray_refresh = if let Ok(mut guard) = state().lock() {
-            let prev_xray = guard.xray;
+            if cfg_dirty {
+                guard.cfg = cfg.clone();
+            }
             let was_in_world = guard.in_world;
             guard.in_world = in_world;
-            guard.xray = xray_settings;
-            guard.gamma_settings = gamma_settings;
-            guard.nofog = nofog_settings;
-            guard.esp = esp_settings;
+            let current_xray = guard.cfg.xray;
+            let prev_applied = guard.applied_xray;
 
-            if !in_world {
+            let refresh = if !in_world {
                 false
             } else if !was_in_world {
-                xray_settings.enabled
+                current_xray.enabled
             } else {
-                prev_xray.visibility_changed(xray_settings)
+                prev_applied.visibility_changed(current_xray)
+            };
+            if in_world {
+                guard.applied_xray = current_xray;
             }
+            refresh
         } else {
             false
         };
@@ -1135,7 +1082,7 @@ impl Hooks for Mod {
                 exit_freecam(host);
             } else {
                 host.set_camera_type(CameraType::ThirdPersonBack);
-                let fc = read_freecam_settings(&*host);
+                let fc = cfg.freecam;
                 freecam::set_settings(fc);
                 let ro: &dyn ClientHost = &*host;
                 freecam::tick(|block| !fc.noclip && !ro.block_collision(block).is_empty());
@@ -1173,6 +1120,8 @@ impl Hooks for Mod {
 
         let action = if let Ok(mut guard) = state().lock() {
             let sounds = std::mem::take(&mut guard.sounds);
+            let mut fish_settings = guard.cfg.autofish;
+            fish_settings.chat_feedback = guard.cfg.chat_feedback;
             guard.fish.tick(
                 fish_settings,
                 FishTickInput {

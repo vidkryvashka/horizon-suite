@@ -25,7 +25,7 @@ pub const ESP_MAX_FILL_ALPHA: f64 = 1.0;
 pub const ESP_FILL_ALPHA_STEP: f64 = 0.05;
 pub const ESP_DEFAULT_FILL_ALPHA: f64 = 0.20;
 
-/// 24-bit RGB defaults (Horizon `SettingSpec::color` forbids alpha bits).
+/// 24-bit RGB defaults (no alpha bits).
 pub const ESP_DEFAULT_COLOR: u32 = 0x00FF_5555;
 pub const ESP_DEFAULT_SNEAK_COLOR: u32 = 0x00FF_AA00;
 
@@ -36,6 +36,10 @@ const PLAYER_HEIGHT: f64 = 1.8;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GammaSettings {
     pub enabled: bool,
+    /// When enabled, forces `renderer.fullbright = true` so the 16x16 lightmap is pure 255
+    /// everywhere (including 0-light caves and multiplayer servers where Horizon normally holds
+    /// fullbright off). When disabled, applies custom `renderer.gamma = level` instead.
+    pub fullbright: bool,
     pub level: f32,
 }
 
@@ -43,6 +47,7 @@ impl Default for GammaSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            fullbright: true,
             level: GAMMA_DEFAULT_LEVEL as f32,
         }
     }
@@ -58,58 +63,71 @@ impl GammaSettings {
     }
 }
 
-/// Coordinates render-only gamma boosting for both standalone Gamma and X-Ray fullbright.
-/// Never modifies `settings.gamma`, so `options.txt` retains the player's own brightness slider.
+/// Desired renderer lighting state for the current frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GammaTarget {
+    pub level: f32,
+    pub fullbright: bool,
+}
+
+/// Renderer writes computed by [`GammaController::next_command`] each tick right after
+/// `Game::hold_fullbright()`.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct GammaCommand {
+    /// New `renderer.gamma` value to write, if changed.
+    pub gamma: Option<f32>,
+    /// When `true`, forces `renderer.fullbright = true` (overriding `hold_fullbright()` on both
+    /// singleplayer and multiplayer servers). When `false`, `hold_fullbright()` already set the
+    /// normal value for this frame.
+    pub force_fullbright: bool,
+}
+
+/// Coordinates render-only gamma & fullbright boosting without ever touching `settings.gamma`,
+/// so `options.txt` retains the player's own brightness slider.
 #[derive(Default, Debug)]
 pub struct GammaController {
     boost_applied: bool,
 }
 
 impl GammaController {
-    /// Computes the desired renderer gamma target, or `None` if no write is needed.
-    pub fn next_gamma(
+    pub fn next_command(
         &mut self,
-        target_boost: Option<f32>,
-        fullbright_held: bool,
+        target: Option<GammaTarget>,
         settings_gamma: f32,
         renderer_gamma: Option<f32>,
-    ) -> Option<f32> {
-        if let Some(level) = target_boost
-            && !fullbright_held
-        {
-            let clamped = GammaSettings::clamp_level(f64::from(level));
+    ) -> GammaCommand {
+        if let Some(target) = target {
+            let clamped = GammaSettings::clamp_level(f64::from(target.level));
             self.boost_applied = true;
-            if renderer_gamma != Some(clamped) {
-                return Some(clamped);
-            }
-            return None;
+            let gamma = (renderer_gamma != Some(clamped)).then_some(clamped);
+            let force_fullbright = target.fullbright || clamped >= GAMMA_MAX as f32;
+            return GammaCommand {
+                gamma,
+                force_fullbright,
+            };
         }
         if self.boost_applied {
             self.boost_applied = false;
             let restored = normal_gamma(settings_gamma);
-            if renderer_gamma != Some(restored) {
-                return Some(restored);
-            }
+            let gamma = (renderer_gamma != Some(restored)).then_some(restored);
+            return GammaCommand {
+                gamma,
+                force_fullbright: false,
+            };
         }
-        None
+        GammaCommand::default()
     }
 }
 
-/// Resolves the active gamma boost target from standalone Gamma + X-Ray auto-fullbright.
-pub fn desired_gamma_boost(
-    in_world: bool,
-    gamma: GammaSettings,
-    xray_wants_fullbright: bool,
-) -> Option<f32> {
-    if !in_world {
+/// Resolves the active gamma boost target from standalone Gamma settings only (independent of X-Ray).
+pub fn desired_gamma(in_world: bool, gamma: GammaSettings) -> Option<GammaTarget> {
+    if !in_world || !gamma.enabled {
         return None;
     }
-    match (gamma.enabled, xray_wants_fullbright) {
-        (true, true) => Some(gamma.level.max(GAMMA_DEFAULT_LEVEL as f32)),
-        (true, false) => Some(gamma.level),
-        (false, true) => Some(GAMMA_DEFAULT_LEVEL as f32),
-        (false, false) => None,
-    }
+    Some(GammaTarget {
+        level: GammaSettings::clamp_level(f64::from(gamma.level)),
+        fullbright: gamma.fullbright,
+    })
 }
 
 fn normal_gamma(settings_gamma: f32) -> f32 {
@@ -353,32 +371,80 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gamma_controller_coordinates_standalone_and_xray_and_restores_cleanly() {
+    fn gamma_controller_applies_fullbright_and_custom_gamma_and_restores_cleanly() {
         let mut ctrl = GammaController::default();
 
         // Off when not in world or disabled.
-        assert_eq!(desired_gamma_boost(false, GammaSettings { enabled: true, level: 8.0 }, true), None);
-        assert_eq!(ctrl.next_gamma(None, false, 0.7, Some(0.7)), None);
+        assert_eq!(
+            desired_gamma(
+                false,
+                GammaSettings {
+                    enabled: true,
+                    fullbright: true,
+                    level: 8.0,
+                }
+            ),
+            None
+        );
+        assert_eq!(ctrl.next_command(None, 0.7, Some(0.7)), GammaCommand::default());
 
-        // Standalone gamma at custom 8.0x.
-        let boost = desired_gamma_boost(true, GammaSettings { enabled: true, level: 8.0 }, false);
-        assert_eq!(boost, Some(8.0));
-        assert_eq!(ctrl.next_gamma(boost, false, 0.7, Some(0.7)), Some(8.0));
-        assert_eq!(ctrl.next_gamma(boost, false, 0.7, Some(8.0)), None);
+        // Custom gamma level without forced fullbright.
+        let target_custom = desired_gamma(
+            true,
+            GammaSettings {
+                enabled: true,
+                fullbright: false,
+                level: 6.0,
+            },
+        );
+        assert_eq!(
+            ctrl.next_command(target_custom, 0.7, Some(0.7)),
+            GammaCommand {
+                gamma: Some(6.0),
+                force_fullbright: false,
+            }
+        );
+        assert_eq!(
+            ctrl.next_command(target_custom, 0.7, Some(6.0)),
+            GammaCommand {
+                gamma: None,
+                force_fullbright: false,
+            }
+        );
 
-        // X-Ray fullbright lifts gamma to 15.0 even when standalone is 8.0.
-        let boost_xray = desired_gamma_boost(true, GammaSettings { enabled: true, level: 8.0 }, true);
-        assert_eq!(boost_xray, Some(15.0));
-        assert_eq!(ctrl.next_gamma(boost_xray, false, 0.7, Some(8.0)), Some(15.0));
+        // Fullbright mode forces renderer.fullbright every tick even if renderer.gamma already matches.
+        let target_fb = desired_gamma(
+            true,
+            GammaSettings {
+                enabled: true,
+                fullbright: true,
+                level: 15.0,
+            },
+        );
+        assert_eq!(
+            ctrl.next_command(target_fb, 0.7, Some(6.0)),
+            GammaCommand {
+                gamma: Some(15.0),
+                force_fullbright: true,
+            }
+        );
+        assert_eq!(
+            ctrl.next_command(target_fb, 0.7, Some(15.0)),
+            GammaCommand {
+                gamma: None,
+                force_fullbright: true,
+            }
+        );
 
-        // External server fullbright restriction restores vanilla 0.7 immediately.
-        assert_eq!(ctrl.next_gamma(boost_xray, true, 0.7, Some(15.0)), Some(0.7));
-        assert_eq!(ctrl.next_gamma(boost_xray, true, 0.7, Some(0.7)), None);
-
-        // Returning from restriction reapplies boost; turning off restores 0.7.
-        assert_eq!(ctrl.next_gamma(Some(8.0), false, 0.7, Some(0.7)), Some(8.0));
-        assert_eq!(ctrl.next_gamma(None, false, 0.7, Some(8.0)), Some(0.7));
-        assert_eq!(ctrl.next_gamma(None, false, 0.7, Some(0.7)), None);
+        // Turning off restores vanilla 0.7 once and releases fullbright.
+        assert_eq!(
+            ctrl.next_command(None, 0.7, Some(15.0)),
+            GammaCommand {
+                gamma: Some(0.7),
+                force_fullbright: false,
+            }
+        );
+        assert_eq!(ctrl.next_command(None, 0.7, Some(0.7)), GammaCommand::default());
     }
 
     #[test]

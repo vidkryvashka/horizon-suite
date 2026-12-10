@@ -1,17 +1,18 @@
 fn fullbright(game: &mut Game<'_>) {
-    let (fullbright_held, settings_gamma) = {
-        let s = game.__horizon_mixins_horizon_suite_settings();
-        (s.fullbright_held, s.gamma)
-    };
+    let settings_gamma = game.__horizon_mixins_horizon_suite_settings().gamma;
     let renderer_gamma = game
         .__horizon_mixins_horizon_suite_renderer()
         .as_ref()
         .map(|r| r.gamma);
-    if let Some(gamma) =
-        mod_horizon_suite::take_gamma_target(fullbright_held, settings_gamma, renderer_gamma)
-        && let Some(renderer) = game.__horizon_mixins_horizon_suite_renderer().as_mut()
-        && renderer.gamma != gamma
-    {
-        renderer.gamma = gamma;
+    let cmd = mod_horizon_suite::take_gamma_command(settings_gamma, renderer_gamma);
+    if let Some(renderer) = game.__horizon_mixins_horizon_suite_renderer().as_mut() {
+        if let Some(gamma) = cmd.gamma
+            && renderer.gamma != gamma
+        {
+            renderer.gamma = gamma;
+        }
+        if cmd.force_fullbright {
+            renderer.fullbright = true;
+        }
     }
 }

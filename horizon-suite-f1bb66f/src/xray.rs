@@ -1,7 +1,6 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub enabled: bool,
-    pub fullbright: bool,
     pub show_valuable_ores: bool,
     pub show_common_ores: bool,
     pub show_spawners: bool,
@@ -16,7 +15,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: false,
-            fullbright: true,
             show_valuable_ores: true,
             show_common_ores: true,
             show_spawners: true,
@@ -46,10 +44,6 @@ impl Settings {
             || self.show_fluids != other.show_fluids
             || self.show_redstone != other.show_redstone
             || self.show_structures != other.show_structures
-    }
-
-    pub fn wants_fullbright(self) -> bool {
-        self.enabled && self.fullbright
     }
 }
 
@@ -318,16 +312,21 @@ mod tests {
     }
 
     #[test]
-    fn visibility_change_detection_ignores_non_visual_fields() {
+    fn visibility_change_detection_tracks_category_changes() {
         let a = Settings {
             enabled: true,
             ..Settings::default()
         };
         let mut b = a;
-        b.fullbright = false;
         assert!(!a.visibility_changed(b));
 
         b.show_fluids = true;
         assert!(a.visibility_changed(b));
+
+        let off = Settings::default();
+        assert!(!off.visibility_changed(Settings {
+            show_fluids: true,
+            ..Settings::default()
+        }));
     }
 }

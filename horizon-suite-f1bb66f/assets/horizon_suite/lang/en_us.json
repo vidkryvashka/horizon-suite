@@ -1,57 +1,11 @@
 {
+  "key.category.horizon_suite": "Horizon Suite",
+  "key.horizon_suite.menu": "Open Config Panel",
   "key.horizon_suite.freecam_toggle": "Toggle Freecam",
   "key.horizon_suite.autofish_toggle": "Toggle AutoFish",
   "key.horizon_suite.xray_toggle": "Toggle X-Ray",
-  "key.horizon_suite.bridging_toggle": "Toggle Bridging Assist",
-  "key.horizon_suite.gamma_toggle": "Toggle Gamma (Fullbright)",
+  "key.horizon_suite.bridging_toggle": "Toggle Bridging",
+  "key.horizon_suite.gamma_toggle": "Toggle Gamma",
   "key.horizon_suite.nofog_toggle": "Toggle NoFog",
-  "key.horizon_suite.esp_toggle": "Toggle Player ESP",
-
-  "horizon_suite.setting.chat_feedback": "General: Chat status messages",
-
-  "horizon_suite.setting.freecam.noclip": "Freecam: Noclip",
-  "horizon_suite.setting.freecam.speed": "Freecam: Fly speed",
-
-  "horizon_suite.setting.autofish.enabled": "AutoFish: Enabled",
-  "horizon_suite.setting.autofish.recast": "AutoFish: Auto recast",
-  "horizon_suite.setting.autofish.reel_delay": "AutoFish: Reel delay (ticks)",
-  "horizon_suite.setting.autofish.recast_delay": "AutoFish: Recast delay (ticks)",
-  "horizon_suite.setting.autofish.protect_rod": "AutoFish: Rod durability protection",
-  "horizon_suite.setting.autofish.min_durability": "AutoFish: Min rod durability",
-  "horizon_suite.setting.autofish.detect_motion": "AutoFish: Bobber motion fallback",
-
-  "horizon_suite.setting.xray.enabled": "X-Ray: Enabled",
-  "horizon_suite.setting.xray.fullbright": "X-Ray: Auto fullbright",
-  "horizon_suite.setting.xray.valuable_ores": "X-Ray: Show valuable ores",
-  "horizon_suite.setting.xray.common_ores": "X-Ray: Show common ores",
-  "horizon_suite.setting.xray.spawners": "X-Ray: Show spawners & vaults",
-  "horizon_suite.setting.xray.containers": "X-Ray: Show chests & containers",
-  "horizon_suite.setting.xray.portals": "X-Ray: Show portals & rare blocks",
-  "horizon_suite.setting.xray.fluids": "X-Ray: Show lava & water",
-  "horizon_suite.setting.xray.redstone": "X-Ray: Show redstone & rails",
-  "horizon_suite.setting.xray.structures": "X-Ray: Show structure hints",
-
-  "horizon_suite.setting.bridging.enabled": "Bridging: Reach-around assist",
-
-  "horizon_suite.setting.gamma.enabled": "Gamma: Fullbright enabled",
-  "horizon_suite.setting.gamma.level": "Gamma: Brightness multiplier",
-
-  "horizon_suite.setting.nofog.enabled": "NoFog: Enabled",
-  "horizon_suite.setting.nofog.atmospheric": "NoFog: Clear atmospheric & distance fog",
-  "horizon_suite.setting.nofog.water": "NoFog: Clear underwater fog",
-  "horizon_suite.setting.nofog.lava": "NoFog: Clear lava fog",
-  "horizon_suite.setting.nofog.powder_snow": "NoFog: Clear powder snow fog",
-
-  "horizon_suite.setting.esp.enabled": "Player ESP: Enabled",
-  "horizon_suite.setting.esp.box": "Player ESP: 3D wireframe box",
-  "horizon_suite.setting.esp.fill": "Player ESP: Translucent box fill",
-  "horizon_suite.setting.esp.tracers": "Player ESP: Crosshair tracers",
-  "horizon_suite.setting.esp.through_walls": "Player ESP: See through walls",
-  "horizon_suite.setting.esp.nametags": "Player ESP: Force name tags",
-  "horizon_suite.setting.esp.show_self": "Player ESP: Highlight self (F5/Freecam)",
-  "horizon_suite.setting.esp.range": "Player ESP: Max range (blocks)",
-  "horizon_suite.setting.esp.line_width": "Player ESP: Line width (px)",
-  "horizon_suite.setting.esp.fill_alpha": "Player ESP: Fill opacity",
-  "horizon_suite.setting.esp.color": "Player ESP: Box & tracer color",
-  "horizon_suite.setting.esp.sneak_color": "Player ESP: Sneaking player color"
+  "key.horizon_suite.esp_toggle": "Toggle Player ESP"
 }
