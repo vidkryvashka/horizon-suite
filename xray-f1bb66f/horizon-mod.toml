@@ -1,0 +1,39 @@
+id = "xray"
+name = "X-Ray"
+version = "1.0.0"
+description = "Hide terrain blocks in the chunk mesher to spot ores, spawners, chests, and portals underground. Includes automatic fullbright and live category filters."
+authors = ["horizon-sandbox"]
+license = "MIT"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+horizon = "f1bb66f353cf67f2aa4665293fc75c8d91186fc7"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+
+[[native.bridge]]
+id = "settings"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "settings"
+
+[[native.bridge]]
+id = "renderer"
+kind = "GET_MUT"
+target = "horizon_client::game::Game"
+member = "renderer"
+
+[[native.mixin]]
+id = "fullbright"
+target = "horizon_client::game::render_tick::Game::tick_frame_visuals"
+kind = "AFTER_CALL"
+selector = "self.hold_fullbright"
+require = 1
+ordinal = 0
+result = "()"
+helper = "src/mixins/fullbright.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+]
