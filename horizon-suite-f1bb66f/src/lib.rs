@@ -11,16 +11,23 @@
 //! - **NoFog** (`render`): configurable fog removal per fog type (atmospheric, water, lava, snow).
 //! - **Player ESP** (`render`): 3D wireframe boxes, translucent fills, crosshair tracers, and
 //!   optional forced name tags with configurable colors, range, thickness, and depth mode.
+//! - **Elytra Dungeon Finder** (`elytra`): live End Ship / Elytra / End City chunk & entity scanner
+//!   with 3D highlight boxes, sky beacons, tracers, HUD radar, chat alerts, and vanilla seed-based
+//!   End City grid prediction.
+//! - **Boat Fly** (`boatfly`): smooth 3D flight while riding boats (WASD, Space up, Ctrl down,
+//!   hover/glide, camera yaw lock, multiplayer anti-kick, and no fall damage).
 
 mod autofish;
+mod boatfly;
 mod bridging;
 mod config;
+mod elytra;
 mod freecam;
 mod panel;
 mod render;
 mod xray;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -28,18 +35,23 @@ use autofish::{
     Action as FishAction, BobberSnapshot, Controller as FishController, RodInfo, SoundCue,
     TickInput as FishTickInput, classify_sound,
 };
+use boatfly::{BoatFlyController, BoatFlyInput};
 use config::{CONFIG_FILE_NAME, SuiteConfig};
+use elytra::{
+    END_DIMENSION_ID, ElytraSettings, ElytraTracker, RenderTarget, SiteKind, cardinal_dir,
+    relative_bearing,
+};
 use mod_api::{
     self, BlockPart, BlockRenderVisibilityEvent, CameraPoseEvent, CameraType,
     ClientDisconnectingEvent, ClientHost, ClientLevelUnloadEvent, ClientTickPostEvent, ConfigPath,
-    DrawContext, Flow, FogType, Hand, Hooks, HostSide, InputKeyEvent, InteractionAttempt,
-    InteractionKey, InteractionKeyMappingTriggeredEvent, KeyAction, KeyRegistration, LoopContext,
-    MouseScrollingEvent, MovementInputEvent, PlaySoundEvent, PlayerRef, Registrar,
-    RegistrationContext, RenderFogEvent, RenderLevelStage, RenderLevelStageEvent,
-    RenderNameTagEvent, RenderPlayerPreEvent, RightClickItemEvent, ScreenClosingEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, Text,
-    WorldDepth, WorldLine, WorldQuad,
+    DrawContext, Flow, FogType, GuiRenderPostEvent, Hand, Hooks, HostSide, InputKeyEvent,
+    InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent, KeyAction,
+    KeyRegistration, LoopContext, MouseScrollingEvent, MovementInputEvent, PlaySoundEvent,
+    PlayerRef, Registrar, RegistrationContext, RenderFogEvent, RenderLevelStage,
+    RenderLevelStageEvent, RenderNameTagEvent, RenderPlayerPreEvent, RightClickItemEvent,
+    ScreenClosingEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
+    ScreenRenderPostEvent, Text, WorldDepth, WorldLine, WorldQuad,
 };
 use panel::{PanelAction, PanelCanvas, PanelState};
 use render::{
@@ -49,6 +61,11 @@ use render::{
 };
 use xray::{Settings as XraySettings, should_hide};
 
+pub use elytra::{
+    ChunkObservation, ELYTRA_ITEM_ID, ScanBatch, TAG_BREWING_STAND, TAG_CITY_ACCENT,
+    TAG_DRAGON_HEAD, TAG_NONE, TAG_PURPUR, classify_block_name as elytra_classify_block,
+};
+pub use boatfly::BoatFlyStep;
 pub use freecam::turn;
 
 const ID: &str = "horizon_suite";
@@ -61,6 +78,8 @@ const KEY_BRIDGING: &str = "bridging_toggle";
 const KEY_GAMMA: &str = "gamma_toggle";
 const KEY_NOFOG: &str = "nofog_toggle";
 const KEY_ESP: &str = "esp_toggle";
+const KEY_ELYTRA: &str = "elytra_toggle";
+const KEY_BOATFLY: &str = "boatfly_toggle";
 
 const RIGHT_SHIFT_KEY: &str = "key.keyboard.right.shift";
 
@@ -85,6 +104,10 @@ const PLAYER_KIND_ID: &str = "minecraft:player";
 const BOBBER_SCAN_RADIUS: f64 = 36.0;
 const MAX_QUEUED_SOUNDS: usize = 32;
 
+const ELYTRA_SCAN_INTERVAL_TICKS: u8 = 5;
+const ELYTRA_BEACON_TOP_Y: f64 = 256.0;
+const ELYTRA_HUD_MAX_ROWS: usize = 5;
+
 /// Broad vanilla block tags covering terrain, foliage, fluids, wood, stone, and surface blocks.
 const XRAY_BLOCK_TAGS: &[&str] = &[
     "minecraft:mineable/pickaxe",
@@ -94,8 +117,6 @@ const XRAY_BLOCK_TAGS: &[&str] = &[
     "minecraft:replaceable",
     "minecraft:base_stone_overworld",
     "minecraft:base_stone_nether",
-    "minecraft:overworld_carver_replaceables",
-    "minecraft:nether_carver_replaceables",
     "minecraft:dirt",
     "minecraft:sand",
     "minecraft:terracotta",
@@ -166,6 +187,10 @@ struct SharedState {
     panel: PanelState,
     close_panel_requested: bool,
     toggle_freecam_requested: bool,
+    elytra_tracker: ElytraTracker,
+    elytra_scan_cooldown: u8,
+    boatfly_ctrl: BoatFlyController,
+    boatfly_input: BoatFlyInput,
 }
 
 impl Default for SharedState {
@@ -183,12 +208,17 @@ impl Default for SharedState {
             panel: PanelState::default(),
             close_panel_requested: false,
             toggle_freecam_requested: false,
+            elytra_tracker: ElytraTracker::default(),
+            elytra_scan_cooldown: 0,
+            boatfly_ctrl: BoatFlyController::default(),
+            boatfly_input: BoatFlyInput::default(),
         }
     }
 }
 
 static STATE: OnceLock<Mutex<SharedState>> = OnceLock::new();
 static BRIDGING_ENABLED: AtomicBool = AtomicBool::new(true);
+static ELYTRA_SCAN_DUE: AtomicBool = AtomicBool::new(false);
 
 fn state() -> &'static Mutex<SharedState> {
     STATE.get_or_init(|| Mutex::new(SharedState::default()))
@@ -249,6 +279,17 @@ fn apply_panel_action(host: &dyn ClientHost, action: PanelAction, guard: &mut Sh
         save_config_to_disk(host, &guard.cfg);
     }
 
+    if action.clear_elytra_cache {
+        guard.elytra_tracker.clear_found();
+        guard.elytra_scan_cooldown = 0;
+        if guard.cfg.elytra.enabled {
+            ELYTRA_SCAN_DUE.store(true, Ordering::Release);
+        }
+    } else if (action.config_changed || action.reload_now) && guard.cfg.elytra.enabled {
+        guard.elytra_scan_cooldown = 0;
+        ELYTRA_SCAN_DUE.store(true, Ordering::Release);
+    }
+
     if action.close_panel {
         guard.close_panel_requested = true;
     }
@@ -266,6 +307,52 @@ pub fn take_gamma_command(settings_gamma: f32, renderer_gamma: Option<f32>) -> G
     guard
         .gamma_ctrl
         .next_command(target, settings_gamma, renderer_gamma)
+}
+
+/// Mixin entrypoint: atomically consumes a scheduled Elytra Finder scan request.
+pub fn take_elytra_scan_request() -> bool {
+    ELYTRA_SCAN_DUE.swap(false, Ordering::AcqRel)
+}
+
+/// Mixin entrypoint: whether loaded chunks & item frames should be scanned in `dim_id`.
+pub fn elytra_should_scan_dim(dim_id: &str) -> bool {
+    let Ok(guard) = state().lock() else {
+        return false;
+    };
+    guard.in_world
+        && guard.cfg.elytra.enabled
+        && (!guard.cfg.elytra.end_only || dim_id == END_DIMENSION_ID)
+}
+
+/// Mixin entrypoint: returns a snapshot of already-scanned chunk stamps to skip unchanged chunks.
+pub fn elytra_chunk_stamps() -> HashMap<(i32, i32), usize> {
+    state()
+        .lock()
+        .map(|g| g.elytra_tracker.chunk_stamps())
+        .unwrap_or_default()
+}
+
+/// Mixin entrypoint: submits chunk & item-frame scan results to the Elytra Finder tracker.
+pub fn submit_elytra_scan(batch: ScanBatch) {
+    if let Ok(mut guard) = state().lock() {
+        let settings = guard.cfg.elytra;
+        guard.elytra_tracker.apply_scan(batch, settings);
+    }
+}
+
+/// Mixin entrypoint called from `src/mixins/boatfly.rs` right before `Boat::take_movement`.
+pub fn step_boat_fly(camera_yaw: f32, boat_yaw: f32, on_ground: bool) -> Option<BoatFlyStep> {
+    let Ok(mut guard) = state().lock() else {
+        return None;
+    };
+    if !guard.in_world {
+        return None;
+    }
+    let settings = guard.cfg.boatfly;
+    let input = guard.boatfly_input;
+    guard
+        .boatfly_ctrl
+        .step(settings, input, camera_yaw, boat_yaw, on_ground)
 }
 
 struct DrawContextCanvas<'a>(&'a mut dyn DrawContext);
@@ -418,6 +505,7 @@ fn scan_bobbers(host: &dyn ClientHost, player: PlayerRef, center: [f64; 3]) -> V
 
 fn reset_world_state() {
     let _ = freecam::stop();
+    ELYTRA_SCAN_DUE.store(false, Ordering::Relaxed);
     if let Ok(mut guard) = state().lock() {
         guard.in_world = false;
         guard.seen_players.clear();
@@ -426,6 +514,10 @@ fn reset_world_state() {
         guard.close_panel_requested = false;
         guard.toggle_freecam_requested = false;
         guard.panel.on_close();
+        guard.elytra_tracker.reset();
+        guard.elytra_scan_cooldown = 0;
+        guard.boatfly_ctrl.reset();
+        guard.boatfly_input = BoatFlyInput::default();
     }
 }
 
@@ -572,6 +664,268 @@ fn draw_player_esp(
     }
 }
 
+fn beacon_side_faces(cx: f64, cz: f64, y0: f64, y1: f64, r: f64) -> [[[f64; 3]; 4]; 4] {
+    let x0 = cx - r;
+    let x1 = cx + r;
+    let z0 = cz - r;
+    let z1 = cz + r;
+    [
+        [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]],
+        [[x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1]],
+        [[x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1]],
+        [[x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]],
+    ]
+}
+
+fn draw_elytra_esp(
+    host: &dyn ClientHost,
+    event: &mut RenderLevelStageEvent<'_>,
+    cfg: ElytraSettings,
+    targets: &[RenderTarget],
+) {
+    if !cfg.enabled
+        || targets.is_empty()
+        || (!cfg.show_box && !cfg.show_beacon && !cfg.show_tracers)
+    {
+        return;
+    }
+
+    let cam_pos = event.view.camera;
+    let depth = if cfg.through_walls {
+        WorldDepth::ThroughWalls
+    } else {
+        WorldDepth::Tested
+    };
+
+    let tracer_from = if cfg.show_tracers {
+        host.camera()
+            .map(|c| tracer_origin(cam_pos, c.yaw, c.pitch))
+    } else {
+        None
+    };
+
+    let usage = event.draw.usage();
+    let mut line_budget = usage.line_capacity.saturating_sub(usage.lines) as usize;
+    let mut quad_budget = usage.quad_capacity.saturating_sub(usage.quads) as usize;
+
+    let mut lines: Vec<WorldLine> = Vec::new();
+    let mut quads: Vec<WorldQuad> = Vec::new();
+
+    for target in targets {
+        if target.dist_horiz > cfg.range {
+            continue;
+        }
+
+        let rgb = cfg.color_for(target.kind);
+        let [bmin, bmax] = target.bounds;
+        let center = box_center(bmin, bmax);
+
+        if cfg.show_box {
+            let fill_alpha = match target.kind {
+                SiteKind::Elytra => 0.26,
+                SiteKind::EndShip => 0.18,
+                SiteKind::EndCity => 0.11,
+                SiteKind::Predicted => 0.08,
+            };
+            if quad_budget >= 6 {
+                let fill_color = pack_argb(rgb, fill_alpha);
+                for corners in box_faces(bmin, bmax) {
+                    quads.push(WorldQuad::new(corners, fill_color, depth));
+                }
+                quad_budget -= 6;
+            }
+
+            if line_budget >= 12 {
+                let edge_alpha = if target.kind == SiteKind::Predicted {
+                    0.75
+                } else {
+                    1.0
+                };
+                let edge_color = pack_argb(rgb, edge_alpha);
+                for (from, to) in box_edges(bmin, bmax) {
+                    lines.push(WorldLine::new(from, to, edge_color, cfg.line_width, depth));
+                }
+                line_budget -= 12;
+            }
+        }
+
+        if cfg.show_beacon {
+            let (radius, beam_alpha) = match target.kind {
+                SiteKind::Elytra => (0.35, 0.24),
+                SiteKind::EndShip => (0.55, 0.18),
+                SiteKind::EndCity => (0.75, 0.12),
+                SiteKind::Predicted => (0.60, 0.10),
+            };
+            let y0 = bmin[1].min(center[1]);
+            let y1 = bmax[1].max(ELYTRA_BEACON_TOP_Y);
+            if quad_budget >= 4 {
+                let beam_color = pack_argb(rgb, beam_alpha);
+                for corners in beacon_side_faces(center[0], center[2], y0, y1, radius) {
+                    quads.push(WorldQuad::new(corners, beam_color, depth));
+                }
+                quad_budget -= 4;
+            }
+            if line_budget >= 1 {
+                let core_alpha = if target.kind == SiteKind::Predicted {
+                    0.70
+                } else {
+                    0.95
+                };
+                let core_color = pack_argb(rgb, core_alpha);
+                lines.push(WorldLine::new(
+                    [center[0], y0, center[2]],
+                    [center[0], y1, center[2]],
+                    core_color,
+                    (cfg.line_width * 1.15).min(6.0),
+                    depth,
+                ));
+                line_budget -= 1;
+            }
+        }
+
+        if let Some(origin) = tracer_from
+            && line_budget >= 1
+        {
+            let tracer_alpha = if target.kind == SiteKind::Predicted {
+                0.65
+            } else {
+                0.92
+            };
+            let tracer_color = pack_argb(rgb, tracer_alpha);
+            lines.push(WorldLine::new(
+                origin,
+                center,
+                tracer_color,
+                cfg.line_width,
+                depth,
+            ));
+            line_budget -= 1;
+        }
+    }
+
+    if !quads.is_empty() {
+        let _ = event.draw.quads(&quads);
+    }
+    if !lines.is_empty() {
+        let _ = event.draw.lines(&lines);
+    }
+}
+
+fn draw_elytra_hud(
+    ctx: &mut dyn DrawContext,
+    cfg: ElytraSettings,
+    counts: (usize, usize, usize),
+    has_seed: bool,
+    origin: [f64; 3],
+    camera_yaw: f32,
+    targets: &[RenderTarget],
+) {
+    const HUD_BG: u32 = 0xD810_151E;
+    const HUD_BORDER: u32 = 0xFF28_3447;
+    const HUD_HEADER_TOP: u32 = 0xEE16_1E2B;
+    const HUD_HEADER_BOT: u32 = 0xEE12_1824;
+    const HUD_ACCENT: u32 = 0xFF00_F5FF;
+    const TEXT_PRIMARY: u32 = 0xFFF8_FAFC;
+    const TEXT_MUTED: u32 = 0xFF94_A3B8;
+    const TEXT_DIM: u32 = 0xFF64_748B;
+
+    let (elytras, ships, cities) = counts;
+    let title = "ELYTRA FINDER";
+    let summary = if has_seed {
+        format!("{elytras}E {ships}S {cities}C | SEED")
+    } else {
+        format!("{elytras}E {ships}S {cities}C")
+    };
+
+    let rows: Vec<(u32, &'static str, String, String, String)> = targets
+        .iter()
+        .take(ELYTRA_HUD_MAX_ROWS)
+        .map(|t| {
+            let color = pack_argb(cfg.color_for(t.kind), 1.0);
+            let tag = t.kind.short_tag();
+            let coords = if t.kind == SiteKind::Predicted {
+                format!("{}, ~{}, {}", t.pos[0], t.pos[1], t.pos[2])
+            } else {
+                format!("{}, {}, {}", t.pos[0], t.pos[1], t.pos[2])
+            };
+            let dist = format!("{}m", t.dist_horiz.round() as i32);
+            let dx = f64::from(t.pos[0]) + 0.5 - origin[0];
+            let dz = f64::from(t.pos[2]) + 0.5 - origin[2];
+            let (arrow, turn) = relative_bearing(camera_yaw, dx, dz);
+            let bearing = format!("{arrow} {turn}");
+            (color, tag, coords, dist, bearing)
+        })
+        .collect();
+
+    let pad = 6.0f32;
+    let header_h = 18.0f32;
+    let row_h = 13.0f32;
+
+    let empty_msg = if has_seed {
+        "Scanning outer End islands..."
+    } else {
+        "Scanning chunks (set seed in config for distant)"
+    };
+
+    let header_w = ctx.text_width(title) + 12.0 + ctx.text_width(&summary);
+    let mut content_w = header_w.max(216.0);
+    if rows.is_empty() {
+        content_w = content_w.max(ctx.text_width(empty_msg));
+    } else {
+        for (_, tag, coords, dist, bearing) in &rows {
+            let w = ctx.text_width(tag).max(38.0)
+                + 8.0
+                + ctx.text_width(coords)
+                + 10.0
+                + ctx.text_width(dist)
+                + 8.0
+                + ctx.text_width(bearing);
+            content_w = content_w.max(w);
+        }
+    }
+
+    let box_w = (content_w + pad * 2.0).min(330.0);
+    let body_rows = rows.len().max(1) as f32;
+    let box_h = header_h + pad + body_rows * row_h + pad * 0.6;
+    let x = 8.0f32;
+    let y = 8.0f32;
+
+    // Outer border & background
+    ctx.fill([x - 1.0, y - 1.0, box_w + 2.0, box_h + 2.0], HUD_BORDER);
+    ctx.fill([x, y, box_w, box_h], HUD_BG);
+    ctx.fill_gradient([x, y, box_w, header_h], HUD_HEADER_TOP, HUD_HEADER_BOT);
+    ctx.fill([x, y, box_w, 1.5], HUD_ACCENT);
+
+    // Header text
+    ctx.text(title, [x + pad, y + 5.0], HUD_ACCENT, true);
+    let sum_w = ctx.text_width(&summary);
+    ctx.text(&summary, [x + box_w - pad - sum_w, y + 5.0], TEXT_MUTED, true);
+
+    let mut cy = y + header_h + pad * 0.7;
+    if rows.is_empty() {
+        ctx.text(empty_msg, [x + pad, cy + 1.0], TEXT_DIM, true);
+        return;
+    }
+
+    for (color, tag, coords, dist, bearing) in &rows {
+        let badge_w = 38.0f32;
+        ctx.fill([x + pad, cy, badge_w, 10.5], (*color & 0x00FF_FFFF) | 0x2A00_0000);
+        ctx.fill([x + pad, cy, 2.0, 10.5], *color);
+        ctx.text(tag, [x + pad + 4.0, cy + 1.5], *color, true);
+
+        ctx.text(coords, [x + pad + badge_w + 5.0, cy + 1.5], TEXT_PRIMARY, true);
+
+        let bearing_w = ctx.text_width(bearing);
+        let dist_w = ctx.text_width(dist);
+        let bearing_x = x + box_w - pad - bearing_w;
+        let dist_x = bearing_x - 8.0 - dist_w;
+        ctx.text(dist, [dist_x, cy + 1.5], TEXT_MUTED, true);
+        ctx.text(bearing, [bearing_x, cy + 1.5], HUD_ACCENT, true);
+
+        cy += row_h;
+    }
+}
+
 #[mod_api::horizon_mod]
 impl Hooks for Mod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
@@ -591,6 +945,10 @@ impl Hooks for Mod {
                 .label("key.horizon_suite.nofog_toggle"),
             KeyRegistration::new(KEY_ESP, "key.keyboard.j")
                 .label("key.horizon_suite.esp_toggle"),
+            KeyRegistration::new(KEY_ELYTRA, "key.keyboard.y")
+                .label("key.horizon_suite.elytra_toggle"),
+            KeyRegistration::new(KEY_BOATFLY, "key.keyboard.v")
+                .label("key.horizon_suite.boatfly_toggle"),
         ];
         for key in keys {
             r.register_key_mapping(key);
@@ -644,6 +1002,20 @@ impl Hooks for Mod {
             event.left_key = false;
             event.right_key = false;
             event.sprint = false;
+            if let Ok(mut guard) = state().lock() {
+                guard.boatfly_input = BoatFlyInput::default();
+            }
+            return;
+        }
+        if let Ok(mut guard) = state().lock() {
+            guard.boatfly_input = BoatFlyInput {
+                forward: event.forward_key,
+                backward: event.backward_key,
+                left: event.left_key,
+                right: event.right_key,
+                ascend: event.jump,
+                descend: event.sprint,
+            };
         }
     }
 
@@ -854,7 +1226,7 @@ impl Hooks for Mod {
         }
     }
 
-    // --- Render Hooks (NoFog & Player ESP) ---
+    // --- Render Hooks (NoFog, Player ESP, Elytra Finder ESP & HUD) ---
 
     fn render_fog(&self, _: &dyn ClientHost, event: &mut RenderFogEvent<'_>) {
         let nofog = state()
@@ -898,11 +1270,67 @@ impl Hooks for Mod {
         if event.stage != RenderLevelStage::AfterLevel {
             return;
         }
-        let (esp, seen_players) = match state().lock() {
-            Ok(g) => (g.cfg.esp, g.seen_players.clone()),
-            Err(_) => (EspSettings::default(), HashSet::new()),
+        let cam_pos = event.view.camera;
+        let (esp, seen_players, elytra_cfg, elytra_targets) = match state().lock() {
+            Ok(g) => {
+                let targets = if g.cfg.elytra.enabled {
+                    g.elytra_tracker.visible_targets(g.cfg.elytra, cam_pos, 6)
+                } else {
+                    Vec::new()
+                };
+                (g.cfg.esp, g.seen_players.clone(), g.cfg.elytra, targets)
+            }
+            Err(_) => (
+                EspSettings::default(),
+                HashSet::new(),
+                ElytraSettings::default(),
+                Vec::new(),
+            ),
         };
         draw_player_esp(host, event, esp, &seen_players);
+        draw_elytra_esp(host, event, elytra_cfg, &elytra_targets);
+    }
+
+    fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
+        if event.gui_hidden || !host.playing() || host.mod_screen().is_some() {
+            return;
+        }
+        let Some(camera) = host.camera() else {
+            return;
+        };
+        let origin = host
+            .local_player()
+            .and_then(|p| p.entity().position(host))
+            .unwrap_or(camera.position);
+
+        let snapshot = match state().lock() {
+            Ok(g) => {
+                let cfg = g.cfg.elytra;
+                if !cfg.enabled || !cfg.show_hud || !g.elytra_tracker.active_for_dimension(cfg) {
+                    None
+                } else {
+                    let counts = g.elytra_tracker.counts();
+                    let has_seed = g.elytra_tracker.effective_seed(cfg).is_some();
+                    let targets = g
+                        .elytra_tracker
+                        .visible_targets(cfg, origin, ELYTRA_HUD_MAX_ROWS);
+                    Some((cfg, counts, has_seed, targets))
+                }
+            }
+            Err(_) => None,
+        };
+
+        if let Some((cfg, counts, has_seed, targets)) = snapshot {
+            draw_elytra_hud(
+                event.batch,
+                cfg,
+                counts,
+                has_seed,
+                origin,
+                camera.yaw,
+                &targets,
+            );
+        }
     }
 
     // --- Client Tick ---
@@ -1041,39 +1469,106 @@ impl Hooks for Mod {
             );
         }
 
-        // 2. Persist hotkey changes & refresh X-Ray chunk visibility when needed
+        while host.consume_click(ID, KEY_ELYTRA) {
+            cfg.elytra.enabled = !cfg.elytra.enabled;
+            cfg_dirty = true;
+            if cfg.elytra.enabled {
+                ELYTRA_SCAN_DUE.store(true, Ordering::Release);
+            }
+            notify(
+                host,
+                chat_feedback,
+                if cfg.elytra.enabled {
+                    "[Suite] Elytra Finder: ON"
+                } else {
+                    "[Suite] Elytra Finder: OFF"
+                },
+            );
+        }
+
+        while host.consume_click(ID, KEY_BOATFLY) {
+            cfg.boatfly.enabled = !cfg.boatfly.enabled;
+            cfg_dirty = true;
+            notify(
+                host,
+                chat_feedback,
+                if cfg.boatfly.enabled {
+                    "[Suite] Boat Fly: ON"
+                } else {
+                    "[Suite] Boat Fly: OFF"
+                },
+            );
+        }
+
+        // 2. Persist hotkey changes, refresh X-Ray chunk visibility, & drive Elytra scan cadence
         if cfg_dirty {
             sync_atomics(&cfg);
             save_config_to_disk(&*host, &cfg);
         }
 
         let in_world = host.local_player().is_some();
-        let needs_xray_refresh = if let Ok(mut guard) = state().lock() {
-            if cfg_dirty {
-                guard.cfg = cfg.clone();
-            }
-            let was_in_world = guard.in_world;
-            guard.in_world = in_world;
-            let current_xray = guard.cfg.xray;
-            let prev_applied = guard.applied_xray;
+        let (needs_xray_refresh, elytra_alerts, elytra_chat_alerts) =
+            if let Ok(mut guard) = state().lock() {
+                if cfg_dirty {
+                    guard.cfg = cfg.clone();
+                }
+                let was_in_world = guard.in_world;
+                guard.in_world = in_world;
+                let current_xray = guard.cfg.xray;
+                let prev_applied = guard.applied_xray;
 
-            let refresh = if !in_world {
-                false
-            } else if !was_in_world {
-                current_xray.enabled
+                let refresh = if !in_world {
+                    false
+                } else if !was_in_world {
+                    current_xray.enabled
+                } else {
+                    prev_applied.visibility_changed(current_xray)
+                };
+                if in_world {
+                    guard.applied_xray = current_xray;
+                }
+
+                // Schedule Elytra chunk/entity scans every 5 ticks while in world and enabled.
+                if in_world && guard.cfg.elytra.enabled {
+                    if guard.elytra_scan_cooldown == 0 {
+                        guard.elytra_scan_cooldown = ELYTRA_SCAN_INTERVAL_TICKS;
+                        ELYTRA_SCAN_DUE.store(true, Ordering::Release);
+                    } else {
+                        guard.elytra_scan_cooldown -= 1;
+                    }
+                } else {
+                    guard.elytra_scan_cooldown = 0;
+                    ELYTRA_SCAN_DUE.store(false, Ordering::Relaxed);
+                }
+
+                let alerts = guard.elytra_tracker.take_alerts();
+                (refresh, alerts, guard.cfg.elytra.chat_alerts)
             } else {
-                prev_applied.visibility_changed(current_xray)
+                (false, Vec::new(), false)
             };
-            if in_world {
-                guard.applied_xray = current_xray;
-            }
-            refresh
-        } else {
-            false
-        };
 
         if needs_xray_refresh {
             host.refresh_render_visibility();
+        }
+
+        if elytra_chat_alerts && !elytra_alerts.is_empty() {
+            let origin = host
+                .local_player()
+                .and_then(|p| p.entity().position(host))
+                .unwrap_or([0.0; 3]);
+            for alert in elytra_alerts {
+                let dx = f64::from(alert.pos[0]) + 0.5 - origin[0];
+                let dz = f64::from(alert.pos[2]) + 0.5 - origin[2];
+                let dist = dx.hypot(dz).round() as i32;
+                let dir = cardinal_dir(dx, dz);
+                let _ = host.chat_line(Text::literal(format!(
+                    "[Suite] {} found at X={} Y={} Z={} ({dist}m {dir})",
+                    alert.kind.alert_label(),
+                    alert.pos[0],
+                    alert.pos[1],
+                    alert.pos[2],
+                )));
+            }
         }
 
         // 3. Drive Freecam tick

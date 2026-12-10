@@ -2,6 +2,8 @@
 //! inside the Horizon game folder via `ConfigHost::config_files`.
 
 use crate::autofish;
+use crate::boatfly::BoatFlySettings;
+use crate::elytra::{ElytraSettings, parse_seed_str};
 use crate::freecam;
 use crate::render::{EspSettings, GammaSettings, NoFogSettings};
 use crate::xray;
@@ -19,6 +21,8 @@ pub struct SuiteConfig {
     pub gamma: GammaSettings,
     pub nofog: NoFogSettings,
     pub esp: EspSettings,
+    pub elytra: ElytraSettings,
+    pub boatfly: BoatFlySettings,
 }
 
 impl Default for SuiteConfig {
@@ -32,6 +36,8 @@ impl Default for SuiteConfig {
             gamma: GammaSettings::default(),
             nofog: NoFogSettings::default(),
             esp: EspSettings::default(),
+            elytra: ElytraSettings::default(),
+            boatfly: BoatFlySettings::default(),
         }
     }
 }
@@ -39,7 +45,7 @@ impl Default for SuiteConfig {
 impl SuiteConfig {
     /// Serializes the full suite configuration to a clean, human-editable TOML document.
     pub fn to_toml(&self) -> String {
-        let mut out = String::with_capacity(1400);
+        let mut out = String::with_capacity(2560);
         out.push_str("# Horizon Suite configuration\n");
         out.push_str("# Saved automatically in <game_folder>/config/horizon_suite.toml\n\n");
 
@@ -110,9 +116,63 @@ impl SuiteConfig {
         out.push_str(&format!("fill_alpha = {:.2}\n", self.esp.fill_alpha));
         out.push_str(&format!("color = \"#{:06X}\"\n", self.esp.color & 0x00FF_FFFF));
         out.push_str(&format!(
-            "sneak_color = \"#{:06X}\"\n",
+            "sneak_color = \"#{:06X}\"\n\n",
             self.esp.sneak_color & 0x00FF_FFFF
         ));
+
+        out.push_str("[elytra_finder]\n");
+        out.push_str(&format!("enabled = {}\n", self.elytra.enabled));
+        out.push_str(&format!("end_only = {}\n", self.elytra.end_only));
+        out.push_str(&format!("show_elytra = {}\n", self.elytra.show_elytra));
+        out.push_str(&format!("show_ships = {}\n", self.elytra.show_ships));
+        out.push_str(&format!("show_cities = {}\n", self.elytra.show_cities));
+        out.push_str(&format!(
+            "show_predicted = {}\n",
+            self.elytra.show_predicted
+        ));
+        out.push_str(&format!("box = {}\n", self.elytra.show_box));
+        out.push_str(&format!("beacon = {}\n", self.elytra.show_beacon));
+        out.push_str(&format!("tracers = {}\n", self.elytra.show_tracers));
+        out.push_str(&format!("hud = {}\n", self.elytra.show_hud));
+        out.push_str(&format!("chat_alerts = {}\n", self.elytra.chat_alerts));
+        out.push_str(&format!(
+            "through_walls = {}\n",
+            self.elytra.through_walls
+        ));
+        out.push_str(&format!("range = {:.1}\n", self.elytra.range));
+        out.push_str(&format!("line_width = {:.2}\n", self.elytra.line_width));
+        out.push_str(&format!(
+            "elytra_color = \"#{:06X}\"\n",
+            self.elytra.elytra_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "ship_color = \"#{:06X}\"\n",
+            self.elytra.ship_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "city_color = \"#{:06X}\"\n",
+            self.elytra.city_color & 0x00FF_FFFF
+        ));
+        match self.elytra.custom_seed {
+            Some(seed) => out.push_str(&format!("seed = \"{seed}\"\n\n")),
+            None => out.push_str("seed = \"\"\n\n"),
+        }
+
+        out.push_str("[boat_fly]\n");
+        out.push_str(&format!("enabled = {}\n", self.boatfly.enabled));
+        out.push_str(&format!(
+            "horizontal_speed = {:.2}\n",
+            self.boatfly.horizontal_speed
+        ));
+        out.push_str(&format!(
+            "vertical_speed = {:.2}\n",
+            self.boatfly.vertical_speed
+        ));
+        out.push_str(&format!("hover = {}\n", self.boatfly.hover));
+        out.push_str(&format!("glide_speed = {:.2}\n", self.boatfly.glide_speed));
+        out.push_str(&format!("lock_yaw = {}\n", self.boatfly.lock_yaw));
+        out.push_str(&format!("anti_kick = {}\n", self.boatfly.anti_kick));
+        out.push_str(&format!("cancel_fall = {}\n", self.boatfly.cancel_fall));
         out
     }
 
@@ -164,12 +224,22 @@ impl SuiteConfig {
                 }
                 ("autofish", "reel_delay") => {
                     if let Some(v) = parse_f64(val) {
-                        cfg.autofish.reel_delay = autofish::Settings::clamp_ticks(v, autofish::MIN_REEL_DELAY, autofish::MAX_REEL_DELAY, autofish::DEFAULT_REEL_DELAY);
+                        cfg.autofish.reel_delay = autofish::Settings::clamp_ticks(
+                            v,
+                            autofish::MIN_REEL_DELAY,
+                            autofish::MAX_REEL_DELAY,
+                            autofish::DEFAULT_REEL_DELAY,
+                        );
                     }
                 }
                 ("autofish", "recast_delay") => {
                     if let Some(v) = parse_f64(val) {
-                        cfg.autofish.recast_delay = autofish::Settings::clamp_ticks(v, autofish::MIN_RECAST_DELAY, autofish::MAX_RECAST_DELAY, autofish::DEFAULT_RECAST_DELAY);
+                        cfg.autofish.recast_delay = autofish::Settings::clamp_ticks(
+                            v,
+                            autofish::MIN_RECAST_DELAY,
+                            autofish::MAX_RECAST_DELAY,
+                            autofish::DEFAULT_RECAST_DELAY,
+                        );
                     }
                 }
                 ("autofish", "protect_rod") => {
@@ -179,7 +249,12 @@ impl SuiteConfig {
                 }
                 ("autofish", "min_durability") => {
                     if let Some(v) = parse_f64(val) {
-                        cfg.autofish.min_durability = autofish::Settings::clamp_ticks(v, autofish::MIN_DURABILITY_LIMIT, autofish::MAX_DURABILITY_LIMIT, autofish::DEFAULT_MIN_DURABILITY);
+                        cfg.autofish.min_durability = autofish::Settings::clamp_ticks(
+                            v,
+                            autofish::MIN_DURABILITY_LIMIT,
+                            autofish::MAX_DURABILITY_LIMIT,
+                            autofish::DEFAULT_MIN_DURABILITY,
+                        );
                     }
                 }
                 ("autofish", "detect_motion") => {
@@ -337,6 +412,134 @@ impl SuiteConfig {
                         cfg.esp.sneak_color = c;
                     }
                 }
+                ("elytra_finder", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.elytra.enabled = b;
+                    }
+                }
+                ("elytra_finder", "end_only") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.elytra.end_only = b;
+                    }
+                }
+                ("elytra_finder", "show_elytra") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.elytra.show_elytra = b;
+                    }
+                }
+                ("elytra_finder", "show_ships") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.elytra.show_ships = b;
+                    }
+                }
+                ("elytra_finder", "show_cities") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.elytra.show_cities = b;
+                    }
+                }
+                ("elytra_finder", "show_predicted") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.elytra.show_predicted = b;
+                    }
+                }
+                ("elytra_finder", "box") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.elytra.show_box = b;
+                    }
+                }
+                ("elytra_finder", "beacon") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.elytra.show_beacon = b;
+                    }
+                }
+                ("elytra_finder", "tracers") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.elytra.show_tracers = b;
+                    }
+                }
+                ("elytra_finder", "hud") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.elytra.show_hud = b;
+                    }
+                }
+                ("elytra_finder", "chat_alerts") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.elytra.chat_alerts = b;
+                    }
+                }
+                ("elytra_finder", "through_walls") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.elytra.through_walls = b;
+                    }
+                }
+                ("elytra_finder", "range") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.elytra.range = ElytraSettings::clamp_range(v);
+                    }
+                }
+                ("elytra_finder", "line_width") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.elytra.line_width = ElytraSettings::clamp_line_width(v);
+                    }
+                }
+                ("elytra_finder", "elytra_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.elytra.elytra_color = c;
+                    }
+                }
+                ("elytra_finder", "ship_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.elytra.ship_color = c;
+                    }
+                }
+                ("elytra_finder", "city_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.elytra.city_color = c;
+                    }
+                }
+                ("elytra_finder", "seed") => {
+                    cfg.elytra.custom_seed = parse_seed_str(val);
+                }
+                ("boat_fly", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.boatfly.enabled = b;
+                    }
+                }
+                ("boat_fly", "horizontal_speed") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.boatfly.horizontal_speed = BoatFlySettings::clamp_h_speed(v);
+                    }
+                }
+                ("boat_fly", "vertical_speed") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.boatfly.vertical_speed = BoatFlySettings::clamp_v_speed(v);
+                    }
+                }
+                ("boat_fly", "hover") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.boatfly.hover = b;
+                    }
+                }
+                ("boat_fly", "glide_speed") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.boatfly.glide_speed = BoatFlySettings::clamp_glide(v);
+                    }
+                }
+                ("boat_fly", "lock_yaw") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.boatfly.lock_yaw = b;
+                    }
+                }
+                ("boat_fly", "anti_kick") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.boatfly.anti_kick = b;
+                    }
+                }
+                ("boat_fly", "cancel_fall") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.boatfly.cancel_fall = b;
+                    }
+                }
                 _ => {}
             }
         }
@@ -421,6 +624,25 @@ mod tests {
         cfg.esp.fill_alpha = 0.45;
         cfg.esp.color = 0x0038_BDF8;
         cfg.esp.sneak_color = 0x00AA_55FF;
+        cfg.elytra.enabled = true;
+        cfg.elytra.end_only = false;
+        cfg.elytra.show_cities = false;
+        cfg.elytra.show_predicted = false;
+        cfg.elytra.show_beacon = false;
+        cfg.elytra.range = 1024.0;
+        cfg.elytra.line_width = 4.0;
+        cfg.elytra.elytra_color = 0x0022_C55E;
+        cfg.elytra.ship_color = 0x00FF_5555;
+        cfg.elytra.city_color = 0x0060_A5FA;
+        cfg.elytra.custom_seed = Some(-9876543210);
+        cfg.boatfly.enabled = true;
+        cfg.boatfly.horizontal_speed = 1.75;
+        cfg.boatfly.vertical_speed = 0.85;
+        cfg.boatfly.hover = false;
+        cfg.boatfly.glide_speed = 0.05;
+        cfg.boatfly.lock_yaw = false;
+        cfg.boatfly.anti_kick = false;
+        cfg.boatfly.cancel_fall = false;
 
         let serialized = cfg.to_toml();
         assert!(!serialized.contains("[xray]\nfullbright"));
@@ -445,6 +667,17 @@ mod tests {
             range = -50
             color = "#12AB34" # inline comment after quoted hex color
             sneak_color = "not_a_color"
+
+            [elytra_finder]
+            enabled = true
+            range = 99999
+            seed = "hello"
+
+            [boat_fly]
+            enabled = true
+            horizontal_speed = 50.0
+            vertical_speed = -5.0
+            glide_speed = 2.0
         "##;
         let parsed = SuiteConfig::from_toml(input);
         assert!(parsed.xray.enabled);
@@ -453,5 +686,12 @@ mod tests {
         assert_eq!(parsed.esp.range, 16.0);
         assert_eq!(parsed.esp.color, 0x0012_AB34);
         assert_eq!(parsed.esp.sneak_color, crate::render::ESP_DEFAULT_SNEAK_COLOR);
+        assert!(parsed.elytra.enabled);
+        assert_eq!(parsed.elytra.range, 2048.0);
+        assert_eq!(parsed.elytra.custom_seed, Some(99_162_322));
+        assert!(parsed.boatfly.enabled);
+        assert_eq!(parsed.boatfly.horizontal_speed, 4.0);
+        assert_eq!(parsed.boatfly.vertical_speed, 0.05);
+        assert_eq!(parsed.boatfly.glide_speed, 0.25);
     }
 }

@@ -6,7 +6,16 @@ use crate::autofish::{
     MAX_DURABILITY_LIMIT, MAX_RECAST_DELAY, MAX_REEL_DELAY, MIN_DURABILITY_LIMIT, MIN_RECAST_DELAY,
     MIN_REEL_DELAY,
 };
+use crate::boatfly::{
+    BOATFLY_GLIDE_STEP, BOATFLY_H_SPEED_STEP, BOATFLY_MAX_GLIDE, BOATFLY_MAX_H_SPEED,
+    BOATFLY_MAX_V_SPEED, BOATFLY_MIN_GLIDE, BOATFLY_MIN_H_SPEED, BOATFLY_MIN_V_SPEED,
+    BOATFLY_V_SPEED_STEP,
+};
 use crate::config::{CONFIG_FILE_NAME, SuiteConfig};
+use crate::elytra::{
+    ELYTRA_LINE_WIDTH_STEP, ELYTRA_MAX_LINE_WIDTH, ELYTRA_MAX_RANGE, ELYTRA_MIN_LINE_WIDTH,
+    ELYTRA_MIN_RANGE, ELYTRA_RANGE_STEP,
+};
 use crate::freecam;
 use crate::render::{
     ESP_FILL_ALPHA_STEP, ESP_LINE_WIDTH_STEP, ESP_MAX_FILL_ALPHA, ESP_MAX_LINE_WIDTH,
@@ -14,7 +23,7 @@ use crate::render::{
     GAMMA_MAX, GAMMA_MIN, GAMMA_STEP,
 };
 
-pub const SUITE_VERSION: &str = "1.1.0";
+pub const SUITE_VERSION: &str = "1.3.0";
 
 // Palette (ARGB)
 const BACKDROP_DIM: u32 = 0x6400_0000;
@@ -49,21 +58,23 @@ const HEADER_H: f32 = 28.0;
 const FOOTER_H: f32 = 20.0;
 const SIDEBAR_W: f32 = 118.0;
 const CONTENT_PAD: f32 = 10.0;
-const TAB_H: f32 = 24.0;
+const TAB_H: f32 = 20.0;
+const TAB_GAP: f32 = 2.0;
 const ROW_GAP: f32 = 5.0;
 const TOGGLE_ROW_H: f32 = 24.0;
 const SLIDER_ROW_H: f32 = 34.0;
 const COLOR_ROW_H: f32 = 66.0;
+const ACTION_ROW_H: f32 = 24.0;
 const INFO_ROW_H: f32 = 20.0;
 
 const COLOR_PRESETS: [u32; 8] = [
     0x00FF_5555, // Red
-    0x00FF_AA00, // Orange
+    0x00FF_AA00, // Orange / Gold
     0x00FA_CC15, // Yellow
     0x0022_C55E, // Green
-    0x0038_BDF8, // Cyan
+    0x0000_F5FF, // Aqua / Cyan
     0x0060_A5FA, // Blue
-    0x00C0_84FC, // Purple
+    0x00D9_46EF, // Magenta / Purple
     0x00F8_FAFC, // White
 ];
 
@@ -88,10 +99,12 @@ pub enum Tab {
     Gamma,
     NoFog,
     Esp,
+    Elytra,
+    BoatFly,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 8] = [
+    pub const ALL: [Tab; 10] = [
         Tab::General,
         Tab::Freecam,
         Tab::AutoFish,
@@ -100,6 +113,8 @@ impl Tab {
         Tab::Gamma,
         Tab::NoFog,
         Tab::Esp,
+        Tab::Elytra,
+        Tab::BoatFly,
     ];
 
     pub fn label(self) -> &'static str {
@@ -112,6 +127,8 @@ impl Tab {
             Tab::Gamma => "Gamma",
             Tab::NoFog => "NoFog",
             Tab::Esp => "Player ESP",
+            Tab::Elytra => "Elytra Finder",
+            Tab::BoatFly => "Boat Fly",
         }
     }
 
@@ -125,6 +142,8 @@ impl Tab {
             Tab::Gamma => Some("G"),
             Tab::NoFog => Some("N"),
             Tab::Esp => Some("J"),
+            Tab::Elytra => Some("Y"),
+            Tab::BoatFly => Some("V"),
         }
     }
 
@@ -138,6 +157,8 @@ impl Tab {
             Tab::Gamma => "Fullbright & brightness boost (works on all servers)",
             Tab::NoFog => "Independent fog removal by environment type",
             Tab::Esp => "3D player bounding boxes, fills, tracers, and name tags",
+            Tab::Elytra => "End Ship / Elytra / End City scanner, beacons, HUD & seed predictor",
+            Tab::BoatFly => "3D flight while riding a boat (WASD, Space up, Ctrl down)",
         }
     }
 
@@ -151,6 +172,8 @@ impl Tab {
             Tab::Gamma => Some(cfg.gamma.enabled),
             Tab::NoFog => Some(cfg.nofog.enabled),
             Tab::Esp => Some(cfg.esp.enabled),
+            Tab::Elytra => Some(cfg.elytra.enabled),
+            Tab::BoatFly => Some(cfg.boatfly.enabled),
         }
     }
 }
@@ -206,6 +229,34 @@ pub enum ControlId {
     EspFillAlpha,
     EspColor,
     EspSneakColor,
+    // Elytra Dungeon Finder
+    ElytraEnabled,
+    ElytraEndOnly,
+    ElytraShowElytra,
+    ElytraShowShips,
+    ElytraShowCities,
+    ElytraShowPredicted,
+    ElytraBox,
+    ElytraBeacon,
+    ElytraTracers,
+    ElytraHud,
+    ElytraChatAlerts,
+    ElytraThroughWalls,
+    ElytraRange,
+    ElytraLineWidth,
+    ElytraColor,
+    ElytraShipColor,
+    ElytraCityColor,
+    ElytraClearRescan,
+    // Boat Fly
+    BoatFlyEnabled,
+    BoatFlyHSpeed,
+    BoatFlyVSpeed,
+    BoatFlyHover,
+    BoatFlyGlide,
+    BoatFlyLockYaw,
+    BoatFlyAntiKick,
+    BoatFlyCancelFall,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,6 +286,11 @@ enum RowKind {
         label: &'static str,
         rgb: u32,
     },
+    Action {
+        id: ControlId,
+        label: &'static str,
+        button_text: &'static str,
+    },
     Info {
         label: &'static str,
         value: &'static str,
@@ -249,6 +305,7 @@ enum SliderFormat {
     Blocks,
     LineWidth,
     Percent,
+    Speed,
 }
 
 impl SliderFormat {
@@ -260,6 +317,7 @@ impl SliderFormat {
             SliderFormat::Blocks => format!("{} blk", value.round() as i32),
             SliderFormat::LineWidth => format!("{value:.1} px"),
             SliderFormat::Percent => format!("{}%", (value * 100.0).round() as i32),
+            SliderFormat::Speed => format!("{value:.2} b/t"),
         }
     }
 }
@@ -270,6 +328,7 @@ impl RowKind {
             RowKind::Toggle { .. } => TOGGLE_ROW_H,
             RowKind::Slider { .. } => SLIDER_ROW_H,
             RowKind::Color { .. } => COLOR_ROW_H,
+            RowKind::Action { .. } => ACTION_ROW_H,
             RowKind::Info { .. } => INFO_ROW_H,
         }
     }
@@ -283,6 +342,7 @@ pub struct PanelAction {
     pub reset_defaults: bool,
     pub close_panel: bool,
     pub toggle_freecam: bool,
+    pub clear_elytra_cache: bool,
     pub consumed: bool,
 }
 
@@ -325,9 +385,9 @@ struct PanelRects {
 impl PanelRects {
     fn compute(screen: [f32; 2]) -> Self {
         let sw = screen[0].max(320.0);
-        let sh = screen[1].max(220.0);
-        let pw = (sw - 36.0).clamp(300.0, 520.0);
-        let ph = (sh - 36.0).clamp(200.0, 330.0);
+        let sh = screen[1].max(240.0);
+        let pw = (sw - 36.0).clamp(300.0, 524.0);
+        let ph = (sh - 32.0).clamp(220.0, 352.0);
         let px = ((sw - pw) * 0.5).floor();
         let py = ((sh - ph) * 0.5).floor();
 
@@ -360,7 +420,7 @@ impl PanelRects {
 
     fn tab_rect(&self, index: usize) -> [f32; 4] {
         let x = self.sidebar[0] + 6.0;
-        let y = self.sidebar[1] + 8.0 + index as f32 * (TAB_H + 3.0);
+        let y = self.sidebar[1] + 6.0 + index as f32 * (TAB_H + TAB_GAP);
         [x, y, self.sidebar[2] - 12.0, TAB_H]
     }
 }
@@ -466,7 +526,7 @@ impl PanelState {
                 canvas.fill(tr, TAB_HOVER);
             }
 
-            let label_x = tr[0] + 9.0;
+            let label_x = tr[0] + 8.0;
             let label_y = tr[1] + ((tr[3] - 8.0) * 0.5).floor();
             canvas.text(
                 tab.label(),
@@ -484,7 +544,7 @@ impl PanelState {
                     [right_x, tr[1] + ((tr[3] - dot_size) * 0.5).floor(), dot_size, dot_size],
                     if is_on { STATUS_ON } else { STATUS_OFF },
                 );
-                right_x -= 5.0;
+                right_x -= 4.0;
             }
             if let Some(hk) = tab.hotkey() {
                 let hk_w = canvas.text_width(hk);
@@ -644,7 +704,6 @@ impl PanelState {
                         self.drag = Some(DragTarget::Slider(id));
                     }
                     RowKind::Color { id, .. } => {
-                        // Check quick preset swatches
                         for (i, &preset) in COLOR_PRESETS.iter().enumerate() {
                             if hit(mouse, color_preset_rect(rr, i)) {
                                 if set_color(cfg, id, preset) {
@@ -653,7 +712,6 @@ impl PanelState {
                                 return action;
                             }
                         }
-                        // Check R/G/B bars
                         for ch in 0..3u8 {
                             let bar = color_channel_rect(rr, ch);
                             let hit_bar = [bar[0] - 4.0, bar[1] - 3.0, bar[2] + 8.0, bar[3] + 6.0];
@@ -664,6 +722,12 @@ impl PanelState {
                                 self.drag = Some(DragTarget::ColorChannel(id, ch));
                                 return action;
                             }
+                        }
+                    }
+                    RowKind::Action { id, .. } => {
+                        if id == ControlId::ElytraClearRescan {
+                            action.clear_elytra_cache = true;
+                            self.set_status("Rescanning chunks...");
                         }
                     }
                     RowKind::Info { .. } => {}
@@ -769,7 +833,7 @@ fn build_rows(tab: Tab, cfg: &SuiteConfig, freecam_active: bool) -> Vec<RowKind>
             },
             RowKind::Info {
                 label: "Module Hotkeys",
-                value: "U / K / X / B / G / N / J",
+                value: "U / K / X / B / G / N / J / Y / V",
             },
         ],
         Tab::Freecam => vec![
@@ -1022,6 +1086,172 @@ fn build_rows(tab: Tab, cfg: &SuiteConfig, freecam_active: bool) -> Vec<RowKind>
                 rgb: cfg.esp.sneak_color,
             },
         ],
+        Tab::Elytra => vec![
+            RowKind::Toggle {
+                id: ControlId::ElytraEnabled,
+                label: "Enable Elytra Finder [Y]",
+                value: cfg.elytra.enabled,
+            },
+            RowKind::Toggle {
+                id: ControlId::ElytraEndOnly,
+                label: "Only Active in The End",
+                value: cfg.elytra.end_only,
+            },
+            RowKind::Toggle {
+                id: ControlId::ElytraShowElytra,
+                label: "Detect Elytra Item Frames",
+                value: cfg.elytra.show_elytra,
+            },
+            RowKind::Toggle {
+                id: ControlId::ElytraShowShips,
+                label: "Detect End Ships (Dragon Head)",
+                value: cfg.elytra.show_ships,
+            },
+            RowKind::Toggle {
+                id: ControlId::ElytraShowCities,
+                label: "Detect End Cities (Purpur)",
+                value: cfg.elytra.show_cities,
+            },
+            RowKind::Toggle {
+                id: ControlId::ElytraShowPredicted,
+                label: "Seed Predictor (Unloaded Cities)",
+                value: cfg.elytra.show_predicted,
+            },
+            RowKind::Toggle {
+                id: ControlId::ElytraBox,
+                label: "3D Highlight Boxes",
+                value: cfg.elytra.show_box,
+            },
+            RowKind::Toggle {
+                id: ControlId::ElytraBeacon,
+                label: "Sky Beacon Beams",
+                value: cfg.elytra.show_beacon,
+            },
+            RowKind::Toggle {
+                id: ControlId::ElytraTracers,
+                label: "3D Crosshair Tracers",
+                value: cfg.elytra.show_tracers,
+            },
+            RowKind::Toggle {
+                id: ControlId::ElytraHud,
+                label: "On-Screen HUD Radar",
+                value: cfg.elytra.show_hud,
+            },
+            RowKind::Toggle {
+                id: ControlId::ElytraChatAlerts,
+                label: "Chat Discovery Alerts",
+                value: cfg.elytra.chat_alerts,
+            },
+            RowKind::Toggle {
+                id: ControlId::ElytraThroughWalls,
+                label: "Render Through Walls",
+                value: cfg.elytra.through_walls,
+            },
+            RowKind::Slider {
+                id: ControlId::ElytraRange,
+                label: "3D Render Range",
+                min: ELYTRA_MIN_RANGE,
+                max: ELYTRA_MAX_RANGE,
+                step: ELYTRA_RANGE_STEP,
+                value: cfg.elytra.range,
+                format: SliderFormat::Blocks,
+            },
+            RowKind::Slider {
+                id: ControlId::ElytraLineWidth,
+                label: "Line Width",
+                min: ELYTRA_MIN_LINE_WIDTH,
+                max: ELYTRA_MAX_LINE_WIDTH,
+                step: ELYTRA_LINE_WIDTH_STEP,
+                value: f64::from(cfg.elytra.line_width),
+                format: SliderFormat::LineWidth,
+            },
+            RowKind::Color {
+                id: ControlId::ElytraColor,
+                label: "Elytra Frame Color",
+                rgb: cfg.elytra.elytra_color,
+            },
+            RowKind::Color {
+                id: ControlId::ElytraShipColor,
+                label: "End Ship Color",
+                rgb: cfg.elytra.ship_color,
+            },
+            RowKind::Color {
+                id: ControlId::ElytraCityColor,
+                label: "End City Color",
+                rgb: cfg.elytra.city_color,
+            },
+            RowKind::Action {
+                id: ControlId::ElytraClearRescan,
+                label: "Discovered Sites Cache",
+                button_text: "Clear & Rescan",
+            },
+            RowKind::Info {
+                label: "MP Seed Override",
+                value: if cfg.elytra.custom_seed.is_some() {
+                    "Custom (in toml)"
+                } else {
+                    "Auto in SP / Live in MP"
+                },
+            },
+        ],
+        Tab::BoatFly => vec![
+            RowKind::Toggle {
+                id: ControlId::BoatFlyEnabled,
+                label: "Enable Boat Fly [V]",
+                value: cfg.boatfly.enabled,
+            },
+            RowKind::Slider {
+                id: ControlId::BoatFlyHSpeed,
+                label: "Horizontal Speed",
+                min: BOATFLY_MIN_H_SPEED,
+                max: BOATFLY_MAX_H_SPEED,
+                step: BOATFLY_H_SPEED_STEP,
+                value: cfg.boatfly.horizontal_speed,
+                format: SliderFormat::Speed,
+            },
+            RowKind::Slider {
+                id: ControlId::BoatFlyVSpeed,
+                label: "Vertical Speed",
+                min: BOATFLY_MIN_V_SPEED,
+                max: BOATFLY_MAX_V_SPEED,
+                step: BOATFLY_V_SPEED_STEP,
+                value: cfg.boatfly.vertical_speed,
+                format: SliderFormat::Speed,
+            },
+            RowKind::Toggle {
+                id: ControlId::BoatFlyHover,
+                label: "Hover (Zero Gravity)",
+                value: cfg.boatfly.hover,
+            },
+            RowKind::Slider {
+                id: ControlId::BoatFlyGlide,
+                label: "Glide Fall Speed (Hover Off)",
+                min: BOATFLY_MIN_GLIDE,
+                max: BOATFLY_MAX_GLIDE,
+                step: BOATFLY_GLIDE_STEP,
+                value: cfg.boatfly.glide_speed,
+                format: SliderFormat::Speed,
+            },
+            RowKind::Toggle {
+                id: ControlId::BoatFlyLockYaw,
+                label: "Lock Yaw to Camera (WASD Strafe)",
+                value: cfg.boatfly.lock_yaw,
+            },
+            RowKind::Toggle {
+                id: ControlId::BoatFlyAntiKick,
+                label: "Anti-Kick (MP Vehicle Fly)",
+                value: cfg.boatfly.anti_kick,
+            },
+            RowKind::Toggle {
+                id: ControlId::BoatFlyCancelFall,
+                label: "No Fall Damage on Landing",
+                value: cfg.boatfly.cancel_fall,
+            },
+            RowKind::Info {
+                label: "Controls",
+                value: "WASD Move | Space Up | Ctrl Down",
+            },
+        ],
     }
 }
 
@@ -1144,6 +1374,23 @@ fn draw_row(
                 canvas.fill([kx, bar[1] - 1.5, 4.0, bar[3] + 3.0], TEXT_PRIMARY);
             }
         }
+        RowKind::Action {
+            label,
+            button_text,
+            ..
+        } => {
+            let ty = rect[1] + ((rect[3] - 8.0) * 0.5).floor();
+            canvas.text(label, [rect[0] + 8.0, ty], TEXT_PRIMARY, false);
+            let bw = (canvas.text_width(button_text) + 14.0).max(72.0);
+            let bh = 16.0;
+            let br = [
+                rect[0] + rect[2] - bw - 8.0,
+                rect[1] + ((rect[3] - bh) * 0.5).floor(),
+                bw,
+                bh,
+            ];
+            draw_button(canvas, br, button_text, hovered, ACCENT_SOFT);
+        }
         RowKind::Info { label, value } => {
             let ty = rect[1] + ((rect[3] - 8.0) * 0.5).floor();
             canvas.text(label, [rect[0] + 8.0, ty], TEXT_MUTED, false);
@@ -1227,6 +1474,23 @@ fn toggle_control(cfg: &mut SuiteConfig, id: ControlId) -> bool {
         ControlId::EspThroughWalls => cfg.esp.through_walls = !cfg.esp.through_walls,
         ControlId::EspNameTags => cfg.esp.force_nametags = !cfg.esp.force_nametags,
         ControlId::EspShowSelf => cfg.esp.show_self = !cfg.esp.show_self,
+        ControlId::ElytraEnabled => cfg.elytra.enabled = !cfg.elytra.enabled,
+        ControlId::ElytraEndOnly => cfg.elytra.end_only = !cfg.elytra.end_only,
+        ControlId::ElytraShowElytra => cfg.elytra.show_elytra = !cfg.elytra.show_elytra,
+        ControlId::ElytraShowShips => cfg.elytra.show_ships = !cfg.elytra.show_ships,
+        ControlId::ElytraShowCities => cfg.elytra.show_cities = !cfg.elytra.show_cities,
+        ControlId::ElytraShowPredicted => cfg.elytra.show_predicted = !cfg.elytra.show_predicted,
+        ControlId::ElytraBox => cfg.elytra.show_box = !cfg.elytra.show_box,
+        ControlId::ElytraBeacon => cfg.elytra.show_beacon = !cfg.elytra.show_beacon,
+        ControlId::ElytraTracers => cfg.elytra.show_tracers = !cfg.elytra.show_tracers,
+        ControlId::ElytraHud => cfg.elytra.show_hud = !cfg.elytra.show_hud,
+        ControlId::ElytraChatAlerts => cfg.elytra.chat_alerts = !cfg.elytra.chat_alerts,
+        ControlId::ElytraThroughWalls => cfg.elytra.through_walls = !cfg.elytra.through_walls,
+        ControlId::BoatFlyEnabled => cfg.boatfly.enabled = !cfg.boatfly.enabled,
+        ControlId::BoatFlyHover => cfg.boatfly.hover = !cfg.boatfly.hover,
+        ControlId::BoatFlyLockYaw => cfg.boatfly.lock_yaw = !cfg.boatfly.lock_yaw,
+        ControlId::BoatFlyAntiKick => cfg.boatfly.anti_kick = !cfg.boatfly.anti_kick,
+        ControlId::BoatFlyCancelFall => cfg.boatfly.cancel_fall = !cfg.boatfly.cancel_fall,
         _ => return false,
     }
     true
@@ -1334,6 +1598,66 @@ fn apply_slider_at_x(cfg: &mut SuiteConfig, id: ControlId, mouse_x: f32, track: 
                 return true;
             }
         }
+        ControlId::ElytraRange => {
+            let v = snap_step(
+                ELYTRA_MIN_RANGE + ratio * (ELYTRA_MAX_RANGE - ELYTRA_MIN_RANGE),
+                ELYTRA_MIN_RANGE,
+                ELYTRA_MAX_RANGE,
+                ELYTRA_RANGE_STEP,
+            );
+            if (cfg.elytra.range - v).abs() > 1e-4 {
+                cfg.elytra.range = v;
+                return true;
+            }
+        }
+        ControlId::ElytraLineWidth => {
+            let v = snap_step(
+                ELYTRA_MIN_LINE_WIDTH + ratio * (ELYTRA_MAX_LINE_WIDTH - ELYTRA_MIN_LINE_WIDTH),
+                ELYTRA_MIN_LINE_WIDTH,
+                ELYTRA_MAX_LINE_WIDTH,
+                ELYTRA_LINE_WIDTH_STEP,
+            ) as f32;
+            if (cfg.elytra.line_width - v).abs() > 1e-4 {
+                cfg.elytra.line_width = v;
+                return true;
+            }
+        }
+        ControlId::BoatFlyHSpeed => {
+            let v = snap_step(
+                BOATFLY_MIN_H_SPEED + ratio * (BOATFLY_MAX_H_SPEED - BOATFLY_MIN_H_SPEED),
+                BOATFLY_MIN_H_SPEED,
+                BOATFLY_MAX_H_SPEED,
+                BOATFLY_H_SPEED_STEP,
+            );
+            if (cfg.boatfly.horizontal_speed - v).abs() > 1e-4 {
+                cfg.boatfly.horizontal_speed = v;
+                return true;
+            }
+        }
+        ControlId::BoatFlyVSpeed => {
+            let v = snap_step(
+                BOATFLY_MIN_V_SPEED + ratio * (BOATFLY_MAX_V_SPEED - BOATFLY_MIN_V_SPEED),
+                BOATFLY_MIN_V_SPEED,
+                BOATFLY_MAX_V_SPEED,
+                BOATFLY_V_SPEED_STEP,
+            );
+            if (cfg.boatfly.vertical_speed - v).abs() > 1e-4 {
+                cfg.boatfly.vertical_speed = v;
+                return true;
+            }
+        }
+        ControlId::BoatFlyGlide => {
+            let v = snap_step(
+                BOATFLY_MIN_GLIDE + ratio * (BOATFLY_MAX_GLIDE - BOATFLY_MIN_GLIDE),
+                BOATFLY_MIN_GLIDE,
+                BOATFLY_MAX_GLIDE,
+                BOATFLY_GLIDE_STEP,
+            );
+            if (cfg.boatfly.glide_speed - v).abs() > 1e-4 {
+                cfg.boatfly.glide_speed = v;
+                return true;
+            }
+        }
         _ => {}
     }
     false
@@ -1348,6 +1672,18 @@ fn set_color(cfg: &mut SuiteConfig, id: ControlId, rgb: u32) -> bool {
         }
         ControlId::EspSneakColor if cfg.esp.sneak_color != rgb => {
             cfg.esp.sneak_color = rgb;
+            true
+        }
+        ControlId::ElytraColor if cfg.elytra.elytra_color != rgb => {
+            cfg.elytra.elytra_color = rgb;
+            true
+        }
+        ControlId::ElytraShipColor if cfg.elytra.ship_color != rgb => {
+            cfg.elytra.ship_color = rgb;
+            true
+        }
+        ControlId::ElytraCityColor if cfg.elytra.city_color != rgb => {
+            cfg.elytra.city_color = rgb;
             true
         }
         _ => false,
@@ -1365,6 +1701,9 @@ fn apply_color_channel_at_x(
     let current = match id {
         ControlId::EspColor => cfg.esp.color,
         ControlId::EspSneakColor => cfg.esp.sneak_color,
+        ControlId::ElytraColor => cfg.elytra.elytra_color,
+        ControlId::ElytraShipColor => cfg.elytra.ship_color,
+        ControlId::ElytraCityColor => cfg.elytra.city_color,
         _ => return false,
     };
     let shift = match ch {
@@ -1462,18 +1801,52 @@ mod tests {
 
         // Drag Gamma brightness slider (row 3: toggle + toggle + slider)
         let slider_y = view_y + TOGGLE_ROW_H + ROW_GAP + TOGGLE_ROW_H + ROW_GAP + 22.0;
-        let act = panel.mouse_pressed([rects.content[0] + CONTENT_PAD + 10.0, slider_y], 0, &mut cfg, false);
+        let act = panel.mouse_pressed(
+            [rects.content[0] + CONTENT_PAD + 10.0, slider_y],
+            0,
+            &mut cfg,
+            false,
+        );
         assert!(act.config_changed);
         assert_eq!(cfg.gamma.level, 1.0);
-        let act = panel.mouse_dragged([rects.content[0] + rects.content[2] - 10.0, slider_y], &mut cfg, false);
+        let act = panel.mouse_dragged(
+            [rects.content[0] + rects.content[2] - 10.0, slider_y],
+            &mut cfg,
+            false,
+        );
         assert!(act.config_changed);
         assert_eq!(cfg.gamma.level, 15.0);
         panel.mouse_released();
 
-        // Switch to X-Ray tab via sidebar click
-        let xray_tab = rects.tab_rect(3);
-        panel.mouse_pressed([xray_tab[0] + 10.0, xray_tab[1] + 10.0], 0, &mut cfg, false);
-        assert_eq!(panel.tab, Tab::XRay);
+        // Switch to Elytra Finder tab via sidebar click (index 8)
+        let elytra_tab = rects.tab_rect(8);
+        panel.mouse_pressed(
+            [elytra_tab[0] + 10.0, elytra_tab[1] + 10.0],
+            0,
+            &mut cfg,
+            false,
+        );
+        assert_eq!(panel.tab, Tab::Elytra);
+
+        // Toggle Elytra Finder on
+        let act = panel.mouse_pressed([cx, view_y + 10.0], 0, &mut cfg, false);
+        assert!(act.config_changed);
+        assert!(cfg.elytra.enabled);
+
+        // Switch to Boat Fly tab via sidebar click (index 9)
+        let boat_tab = rects.tab_rect(9);
+        panel.mouse_pressed(
+            [boat_tab[0] + 10.0, boat_tab[1] + 10.0],
+            0,
+            &mut cfg,
+            false,
+        );
+        assert_eq!(panel.tab, Tab::BoatFly);
+
+        // Toggle Boat Fly on
+        let act = panel.mouse_pressed([cx, view_y + 10.0], 0, &mut cfg, false);
+        assert!(act.config_changed);
+        assert!(cfg.boatfly.enabled);
 
         // Clicking outside closes the panel
         let act = panel.mouse_pressed([2.0, 2.0], 0, &mut cfg, false);

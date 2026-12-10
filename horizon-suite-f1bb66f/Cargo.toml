@@ -1,9 +1,9 @@
 [package]
 name = "mod-horizon-suite"
-version = "1.1.0"
+version = "1.3.0"
 edition = "2024"
 license = "MIT"
-description = "All-in-one Horizon native utility & render suite (Right Shift panel, config/horizon_suite.toml, Freecam, AutoFish, X-Ray, Bridging, Gamma, NoFog, Player ESP)"
+description = "All-in-one Horizon native utility & render suite (Right Shift panel, config/horizon_suite.toml, Freecam, AutoFish, X-Ray, Bridging, Gamma, NoFog, Player ESP, Elytra Dungeon Finder, Boat Fly)"
 publish = false
 
 [lib]

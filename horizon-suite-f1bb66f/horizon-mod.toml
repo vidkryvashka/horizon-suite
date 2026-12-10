@@ -1,7 +1,7 @@
 id = "horizon_suite"
 name = "Horizon Suite"
-version = "1.1.0"
-description = "All-in-one client-side utility and render suite for Horizon with a dedicated Right Shift config panel and config/horizon_suite.toml persistence: Freecam, AutoFish, X-Ray, Bridging assist, Gamma (fullbright), NoFog, and 3D Player ESP."
+version = "1.3.0"
+description = "All-in-one client-side utility and render suite for Horizon with a dedicated Right Shift config panel and config/horizon_suite.toml persistence: Freecam, AutoFish, X-Ray, Bridging assist, Gamma (fullbright), NoFog, 3D Player ESP, Elytra Dungeon Finder, and Boat Fly."
 authors = ["horizon-sandbox", "_idom_", "squeeglii", "AdLf0208"]
 license = "MIT"
 api = "0.2"
@@ -25,6 +25,48 @@ kind = "GET_MUT"
 target = "horizon_client::game::Game"
 member = "renderer"
 
+[[native.bridge]]
+id = "world"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "world"
+
+[[native.bridge]]
+id = "item_frames"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "item_frames"
+
+[[native.bridge]]
+id = "pack"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "pack"
+
+[[native.bridge]]
+id = "dim"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "dim"
+
+[[native.bridge]]
+id = "level"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "level"
+
+[[native.bridge]]
+id = "remote"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "remote"
+
+[[native.bridge]]
+id = "yaw"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "yaw"
+
 [[native.mixin]]
 id = "turn"
 target = "horizon_client::game::perspective::Game<'_>::turn_player"
@@ -47,4 +89,18 @@ result = "()"
 helper = "src/mixins/fullbright.rs"
 bindings = [
   { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+]
+
+[[native.mixin]]
+id = "boatfly"
+target = "horizon_client::game::boats::Game::tick_boat"
+kind = "BEFORE_CALL"
+selector = "b.take_movement"
+require = 1
+ordinal = 0
+helper = "src/mixins/boatfly.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "boat", ty = "&mut Boat", value = "&mut b" },
+  { name = "controlled", ty = "bool", value = "controlled" },
 ]
