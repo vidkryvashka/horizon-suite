@@ -10,6 +10,15 @@ pub const DEFAULT_MIN_DURABILITY: f64 = 5.0;
 pub const MIN_DURABILITY_LIMIT: f64 = 1.0;
 pub const MAX_DURABILITY_LIMIT: f64 = 20.0;
 
+pub const DEFAULT_AFK_INTERVAL_SECS: f64 = 25.0;
+pub const MIN_AFK_INTERVAL_SECS: f64 = 10.0;
+pub const MAX_AFK_INTERVAL_SECS: f64 = 120.0;
+pub const AFK_INTERVAL_STEP_SECS: f64 = 5.0;
+/// Gentle strafe magnitude applied during a 2-tick symmetric left/right Anti-AFK nudge.
+pub const AFK_STRAFE_AMOUNT: f32 = 0.35;
+const AFK_STEP_TICKS: u32 = 2;
+const AFK_PAUSE_TICKS: u32 = 4;
+
 const CAST_GRACE_TICKS: u64 = 15;
 const BOBBER_MATCH_RADIUS_SQ: f64 = 2.5 * 2.5;
 const FALLBACK_SPLASH_RADIUS_SQ: f64 = 34.0 * 34.0;
@@ -34,6 +43,8 @@ pub struct Settings {
     pub protect_rod: bool,
     pub min_durability: u32,
     pub detect_motion: bool,
+    pub anti_afk: bool,
+    pub afk_interval_secs: u32,
     pub chat_feedback: bool,
 }
 
@@ -47,8 +58,178 @@ impl Default for Settings {
             protect_rod: true,
             min_durability: DEFAULT_MIN_DURABILITY as u32,
             detect_motion: true,
+            anti_afk: true,
+            afk_interval_secs: DEFAULT_AFK_INTERVAL_SECS as u32,
             chat_feedback: true,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfkStrafe {
+    None,
+    Left,
+    Right,
+}
+
+impl AfkStrafe {
+    pub fn strafe_value(self) -> f32 {
+        match self {
+            AfkStrafe::None => 0.0,
+            AfkStrafe::Left => AFK_STRAFE_AMOUNT,
+            AfkStrafe::Right => -AFK_STRAFE_AMOUNT,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AfkPhase {
+    Waiting { ticks_left: u32 },
+    FirstStep { ticks_left: u32, left_first: bool },
+    Pause { ticks_left: u32, left_first: bool },
+    ReturnStep { ticks_left: u32, left_first: bool },
+}
+
+/// Generates subtle, symmetric left-then-right (and next time right-then-left) micro-strafes
+/// while AutoFish is active so servers don't flag the player as AFK and net drift stays zero.
+#[derive(Clone, Copy, Debug)]
+pub struct AfkController {
+    phase: AfkPhase,
+    next_left_first: bool,
+    current: AfkStrafe,
+}
+
+impl Default for AfkController {
+    fn default() -> Self {
+        Self {
+            phase: AfkPhase::Waiting {
+                ticks_left: (DEFAULT_AFK_INTERVAL_SECS as u32) * 20,
+            },
+            next_left_first: true,
+            current: AfkStrafe::None,
+        }
+    }
+}
+
+impl AfkController {
+    pub fn reset(&mut self, interval_secs: u32) {
+        let ticks = interval_secs.clamp(
+            MIN_AFK_INTERVAL_SECS as u32,
+            MAX_AFK_INTERVAL_SECS as u32,
+        ) * 20;
+        self.phase = AfkPhase::Waiting { ticks_left: ticks };
+        self.current = AfkStrafe::None;
+    }
+
+    pub fn current_strafe(&self) -> AfkStrafe {
+        self.current
+    }
+
+    pub fn cancel_on_manual_input(&mut self, interval_secs: u32) {
+        self.reset(interval_secs);
+    }
+
+    pub fn tick(&mut self, active: bool, settings: Settings) -> AfkStrafe {
+        if !active || !settings.enabled || !settings.anti_afk {
+            self.reset(settings.afk_interval_secs);
+            return AfkStrafe::None;
+        }
+        let interval_ticks = settings.afk_interval_secs.clamp(
+            MIN_AFK_INTERVAL_SECS as u32,
+            MAX_AFK_INTERVAL_SECS as u32,
+        ) * 20;
+
+        self.current = match self.phase {
+            AfkPhase::Waiting { mut ticks_left } => {
+                if ticks_left > interval_ticks {
+                    ticks_left = interval_ticks;
+                }
+                if ticks_left > 1 {
+                    self.phase = AfkPhase::Waiting {
+                        ticks_left: ticks_left - 1,
+                    };
+                    AfkStrafe::None
+                } else {
+                    let left_first = self.next_left_first;
+                    self.next_left_first = !self.next_left_first;
+                    self.phase = AfkPhase::FirstStep {
+                        ticks_left: AFK_STEP_TICKS,
+                        left_first,
+                    };
+                    if left_first {
+                        AfkStrafe::Left
+                    } else {
+                        AfkStrafe::Right
+                    }
+                }
+            }
+            AfkPhase::FirstStep {
+                ticks_left,
+                left_first,
+            } => {
+                if ticks_left > 1 {
+                    self.phase = AfkPhase::FirstStep {
+                        ticks_left: ticks_left - 1,
+                        left_first,
+                    };
+                    if left_first {
+                        AfkStrafe::Left
+                    } else {
+                        AfkStrafe::Right
+                    }
+                } else {
+                    self.phase = AfkPhase::Pause {
+                        ticks_left: AFK_PAUSE_TICKS,
+                        left_first,
+                    };
+                    AfkStrafe::None
+                }
+            }
+            AfkPhase::Pause {
+                ticks_left,
+                left_first,
+            } => {
+                if ticks_left > 1 {
+                    self.phase = AfkPhase::Pause {
+                        ticks_left: ticks_left - 1,
+                        left_first,
+                    };
+                    AfkStrafe::None
+                } else {
+                    self.phase = AfkPhase::ReturnStep {
+                        ticks_left: AFK_STEP_TICKS,
+                        left_first,
+                    };
+                    if left_first {
+                        AfkStrafe::Right
+                    } else {
+                        AfkStrafe::Left
+                    }
+                }
+            }
+            AfkPhase::ReturnStep {
+                ticks_left,
+                left_first,
+            } => {
+                if ticks_left > 1 {
+                    self.phase = AfkPhase::ReturnStep {
+                        ticks_left: ticks_left - 1,
+                        left_first,
+                    };
+                    if left_first {
+                        AfkStrafe::Right
+                    } else {
+                        AfkStrafe::Left
+                    }
+                } else {
+                    self.phase = AfkPhase::Waiting {
+                        ticks_left: interval_ticks,
+                    };
+                    AfkStrafe::None
+                }
+            }
+        };
+        self.current
     }
 }
 
@@ -184,6 +365,10 @@ impl Controller {
         self.suppress_use_until = None;
         self.last_manual_use_tick = None;
         self.last_warned_durability = None;
+    }
+
+    pub fn is_active_fishing(&self) -> bool {
+        !matches!(self.phase, Phase::Idle)
     }
 
     #[cfg(test)]
@@ -729,5 +914,34 @@ mod tests {
         );
         assert_eq!(act, Action::None);
         assert!(!ctrl.is_fishing());
+    }
+
+    #[test]
+    fn anti_afk_performs_symmetric_left_and_right_micro_strafes_and_resets_on_manual_input() {
+        let mut afk = AfkController::default();
+        let settings = Settings {
+            enabled: true,
+            anti_afk: true,
+            afk_interval_secs: 10,
+            ..Settings::default()
+        };
+
+        let mut left_ticks = 0u32;
+        let mut right_ticks = 0u32;
+        // Run slightly past one full 10s (200 tick) cycle + maneuver duration
+        for _ in 0..215 {
+            match afk.tick(true, settings) {
+                AfkStrafe::Left => left_ticks += 1,
+                AfkStrafe::Right => right_ticks += 1,
+                AfkStrafe::None => {}
+            }
+        }
+        assert_eq!(left_ticks, AFK_STEP_TICKS);
+        assert_eq!(right_ticks, AFK_STEP_TICKS);
+        assert_eq!(afk.current_strafe(), AfkStrafe::None);
+
+        // Manual input cancels any active strafe immediately
+        afk.cancel_on_manual_input(settings.afk_interval_secs);
+        assert_eq!(afk.current_strafe(), AfkStrafe::None);
     }
 }

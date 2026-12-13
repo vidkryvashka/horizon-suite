@@ -1,7 +1,7 @@
 id = "horizon_suite"
 name = "Horizon Suite"
-version = "1.3.0"
-description = "All-in-one client-side utility and render suite for Horizon with a dedicated Right Shift config panel and config/horizon_suite.toml persistence: Freecam, AutoFish, X-Ray, Bridging assist, Gamma (fullbright), NoFog, 3D Player ESP, Elytra Dungeon Finder, and Boat Fly."
+version = "1.5.0"
+description = "All-in-one client-side utility and render suite for Horizon with a categorized Render/Movement/Interaction config panel, live keybind display, and config/horizon_suite.toml persistence: X-Ray, Gamma (fullbright), NoFog, Outline Player ESP, long-range Elytra Finder, NewChunks, Timer, Scaffold, Boat Fly, Freecam, AutoFish (Anti-AFK), and Bridging assist."
 authors = ["horizon-sandbox", "_idom_", "squeeglii", "AdLf0208"]
 license = "MIT"
 api = "0.2"
@@ -62,10 +62,22 @@ target = "horizon_client::game::Game"
 member = "remote"
 
 [[native.bridge]]
+id = "integrated"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "integrated"
+
+[[native.bridge]]
 id = "yaw"
 kind = "GET"
 target = "horizon_client::game::Game"
 member = "yaw"
+
+[[native.bridge]]
+id = "inventory"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "inventory"
 
 [[native.mixin]]
 id = "turn"
@@ -103,4 +115,33 @@ bindings = [
   { name = "game", ty = "&Game<'_>", value = "&*self" },
   { name = "boat", ty = "&mut Boat", value = "&mut b" },
   { name = "controlled", ty = "bool", value = "controlled" },
+]
+
+[[native.mixin]]
+id = "newchunks"
+target = "horizon_client::game::remote::Game::server_block"
+kind = "HEAD"
+helper = "src/mixins/newchunks.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "pos", ty = "[i32; 3]", value = "pos" },
+  { name = "state", ty = "i32", value = "state" },
+]
+
+[[native.mixin]]
+id = "xray_lod"
+target = "horizon_client::game::render_settings::Game::far_terrain_choice"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/xray_lod.rs"
+
+[[native.mixin]]
+id = "xray_visibility"
+target = "horizon_client::game::native_hooks::block_render_visibility::Game::native_block_render_visibility"
+kind = "HEAD"
+helper = "src/mixins/xray_visibility.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "state", ty = "BlockStateId", value = "state" },
+  { name = "hidden", ty = "&mut bool", value = "hidden" },
 ]

@@ -9,5 +9,8 @@
   "key.horizon_suite.nofog_toggle": "Toggle NoFog",
   "key.horizon_suite.esp_toggle": "Toggle Player ESP",
   "key.horizon_suite.elytra_toggle": "Toggle Elytra Finder",
-  "key.horizon_suite.boatfly_toggle": "Toggle Boat Fly"
+  "key.horizon_suite.newchunks_toggle": "Toggle NewChunks",
+  "key.horizon_suite.boatfly_toggle": "Toggle Boat Fly",
+  "key.horizon_suite.timer_toggle": "Toggle Timer",
+  "key.horizon_suite.scaffold_toggle": "Toggle Scaffold"
 }

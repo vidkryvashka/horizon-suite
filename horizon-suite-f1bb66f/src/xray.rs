@@ -1,3 +1,14 @@
+pub const BIT_ENABLED: u16 = 1 << 0;
+pub const BIT_VALUABLE_ORES: u16 = 1 << 1;
+pub const BIT_COMMON_ORES: u16 = 1 << 2;
+pub const BIT_SPAWNERS: u16 = 1 << 3;
+pub const BIT_CONTAINERS: u16 = 1 << 4;
+pub const BIT_PORTALS: u16 = 1 << 5;
+pub const BIT_FLUIDS: u16 = 1 << 6;
+pub const BIT_REDSTONE: u16 = 1 << 7;
+pub const BIT_STRUCTURES: u16 = 1 << 8;
+pub const CAT_AIR: u16 = 1 << 15;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub enabled: bool,
@@ -45,6 +56,82 @@ impl Settings {
             || self.show_redstone != other.show_redstone
             || self.show_structures != other.show_structures
     }
+
+    /// Packs settings into a lock-free `u16` bitmask for O(1) mixin/mesher checks.
+    pub fn to_bits(self) -> u16 {
+        let mut bits = 0u16;
+        if self.enabled {
+            bits |= BIT_ENABLED;
+        }
+        if self.show_valuable_ores {
+            bits |= BIT_VALUABLE_ORES;
+        }
+        if self.show_common_ores {
+            bits |= BIT_COMMON_ORES;
+        }
+        if self.show_spawners {
+            bits |= BIT_SPAWNERS;
+        }
+        if self.show_containers {
+            bits |= BIT_CONTAINERS;
+        }
+        if self.show_portals {
+            bits |= BIT_PORTALS;
+        }
+        if self.show_fluids {
+            bits |= BIT_FLUIDS;
+        }
+        if self.show_redstone {
+            bits |= BIT_REDSTONE;
+        }
+        if self.show_structures {
+            bits |= BIT_STRUCTURES;
+        }
+        bits
+    }
+}
+
+/// Pre-classifies a block name into its category bitmask once per registry load.
+pub fn classify_block_bits(block_id: &str) -> u16 {
+    let path = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    if matches!(path, "air" | "cave_air" | "void_air") {
+        return CAT_AIR;
+    }
+    let mut bits = 0u16;
+    if is_valuable_ore(path) {
+        bits |= BIT_VALUABLE_ORES;
+    }
+    if is_common_ore(path) {
+        bits |= BIT_COMMON_ORES;
+    }
+    if is_spawner_or_special(path) {
+        bits |= BIT_SPAWNERS;
+    }
+    if is_container(path) {
+        bits |= BIT_CONTAINERS;
+    }
+    if is_portal_or_rare(path) {
+        bits |= BIT_PORTALS;
+    }
+    if is_fluid(path) {
+        bits |= BIT_FLUIDS;
+    }
+    if is_redstone_or_rail(path) {
+        bits |= BIT_REDSTONE;
+    }
+    if is_structure_hint(path) {
+        bits |= BIT_STRUCTURES;
+    }
+    bits
+}
+
+/// Lock-free O(1) visibility check matching [`should_hide`] for pre-classified block bitmasks.
+pub const fn should_hide_bits(block_bits: u16, settings_bits: u16) -> bool {
+    if (settings_bits & BIT_ENABLED) == 0 || (block_bits & CAT_AIR) != 0 {
+        return false;
+    }
+    let enabled_cats = settings_bits & !BIT_ENABLED;
+    (block_bits & enabled_cats) == 0
 }
 
 /// Returns `true` when `block_id` should be hidden by X-Ray under `settings`.
@@ -140,6 +227,7 @@ fn is_spawner_or_special(path: &str) -> bool {
         "spawner"
             | "trial_spawner"
             | "vault"
+            | "sculk_shrieker"
             | "budding_amethyst"
             | "suspicious_sand"
             | "suspicious_gravel"
@@ -288,10 +376,31 @@ mod tests {
         assert!(!should_hide("minecraft:iron_ore", s));
         assert!(!should_hide("minecraft:spawner", s));
         assert!(!should_hide("minecraft:trial_spawner", s));
+        assert!(!should_hide("minecraft:sculk_shrieker", s));
         assert!(!should_hide("minecraft:chest", s));
         assert!(!should_hide("minecraft:purple_shulker_box", s));
         assert!(!should_hide("minecraft:end_portal_frame", s));
         assert!(!should_hide("mymod:mythril_ore", s));
+
+        // Lock-free bitmask classifier must match string-based should_hide identically
+        let bits = s.to_bits();
+        for id in [
+            "minecraft:stone",
+            "minecraft:deepslate",
+            "minecraft:glow_lichen",
+            "minecraft:sculk_vein",
+            "minecraft:sculk_shrieker",
+            "minecraft:diamond_ore",
+            "minecraft:chest",
+            "minecraft:lava",
+        ] {
+            assert_eq!(
+                should_hide_bits(classify_block_bits(id), bits),
+                should_hide(id, s),
+                "bitmask mismatch for {id}"
+            );
+        }
+        assert!(!should_hide_bits(classify_block_bits("minecraft:air"), bits));
     }
 
     #[test]

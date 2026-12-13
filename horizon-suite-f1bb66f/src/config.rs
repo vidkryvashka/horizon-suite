@@ -5,7 +5,10 @@ use crate::autofish;
 use crate::boatfly::BoatFlySettings;
 use crate::elytra::{ElytraSettings, parse_seed_str};
 use crate::freecam;
+use crate::newchunks::NewChunksSettings;
 use crate::render::{EspSettings, GammaSettings, NoFogSettings};
+use crate::scaffold::ScaffoldSettings;
+use crate::timer::TimerSettings;
 use crate::xray;
 
 /// Relative path inside the game's `config/` directory (`<game_folder>/config/horizon_suite.toml`).
@@ -22,7 +25,10 @@ pub struct SuiteConfig {
     pub nofog: NoFogSettings,
     pub esp: EspSettings,
     pub elytra: ElytraSettings,
+    pub newchunks: NewChunksSettings,
     pub boatfly: BoatFlySettings,
+    pub timer: TimerSettings,
+    pub scaffold: ScaffoldSettings,
 }
 
 impl Default for SuiteConfig {
@@ -37,7 +43,10 @@ impl Default for SuiteConfig {
             nofog: NoFogSettings::default(),
             esp: EspSettings::default(),
             elytra: ElytraSettings::default(),
+            newchunks: NewChunksSettings::default(),
             boatfly: BoatFlySettings::default(),
+            timer: TimerSettings::default(),
+            scaffold: ScaffoldSettings::default(),
         }
     }
 }
@@ -45,7 +54,7 @@ impl Default for SuiteConfig {
 impl SuiteConfig {
     /// Serializes the full suite configuration to a clean, human-editable TOML document.
     pub fn to_toml(&self) -> String {
-        let mut out = String::with_capacity(2560);
+        let mut out = String::with_capacity(3072);
         out.push_str("# Horizon Suite configuration\n");
         out.push_str("# Saved automatically in <game_folder>/config/horizon_suite.toml\n\n");
 
@@ -70,8 +79,13 @@ impl SuiteConfig {
             self.autofish.min_durability
         ));
         out.push_str(&format!(
-            "detect_motion = {}\n\n",
+            "detect_motion = {}\n",
             self.autofish.detect_motion
+        ));
+        out.push_str(&format!("anti_afk = {}\n", self.autofish.anti_afk));
+        out.push_str(&format!(
+            "afk_interval = {}\n\n",
+            self.autofish.afk_interval_secs
         ));
 
         out.push_str("[xray]\n");
@@ -105,6 +119,7 @@ impl SuiteConfig {
 
         out.push_str("[esp]\n");
         out.push_str(&format!("enabled = {}\n", self.esp.enabled));
+        out.push_str(&format!("outline = {}\n", self.esp.show_outline));
         out.push_str(&format!("box = {}\n", self.esp.show_box));
         out.push_str(&format!("fill = {}\n", self.esp.show_fill));
         out.push_str(&format!("tracers = {}\n", self.esp.show_tracers));
@@ -158,6 +173,33 @@ impl SuiteConfig {
             None => out.push_str("seed = \"\"\n\n"),
         }
 
+        out.push_str("[new_chunks]\n");
+        out.push_str(&format!("enabled = {}\n", self.newchunks.enabled));
+        out.push_str(&format!("show_new = {}\n", self.newchunks.show_new));
+        out.push_str(&format!("show_old = {}\n", self.newchunks.show_old));
+        out.push_str(&format!(
+            "follow_player_y = {}\n",
+            self.newchunks.follow_player_y
+        ));
+        out.push_str(&format!("render_y = {:.1}\n", self.newchunks.render_y));
+        out.push_str(&format!("fill = {}\n", self.newchunks.show_fill));
+        out.push_str(&format!("outline = {}\n", self.newchunks.show_outline));
+        out.push_str(&format!(
+            "through_walls = {}\n",
+            self.newchunks.through_walls
+        ));
+        out.push_str(&format!("range = {:.1}\n", self.newchunks.range));
+        out.push_str(&format!("fill_alpha = {:.2}\n", self.newchunks.fill_alpha));
+        out.push_str(&format!("line_width = {:.2}\n", self.newchunks.line_width));
+        out.push_str(&format!(
+            "new_color = \"#{:06X}\"\n",
+            self.newchunks.new_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "old_color = \"#{:06X}\"\n\n",
+            self.newchunks.old_color & 0x00FF_FFFF
+        ));
+
         out.push_str("[boat_fly]\n");
         out.push_str(&format!("enabled = {}\n", self.boatfly.enabled));
         out.push_str(&format!(
@@ -172,7 +214,20 @@ impl SuiteConfig {
         out.push_str(&format!("glide_speed = {:.2}\n", self.boatfly.glide_speed));
         out.push_str(&format!("lock_yaw = {}\n", self.boatfly.lock_yaw));
         out.push_str(&format!("anti_kick = {}\n", self.boatfly.anti_kick));
-        out.push_str(&format!("cancel_fall = {}\n", self.boatfly.cancel_fall));
+        out.push_str(&format!("cancel_fall = {}\n\n", self.boatfly.cancel_fall));
+
+        out.push_str("[timer]\n");
+        out.push_str(&format!("enabled = {}\n", self.timer.enabled));
+        out.push_str(&format!("speed = {:.2}\n\n", self.timer.speed));
+
+        out.push_str("[scaffold]\n");
+        out.push_str(&format!("enabled = {}\n", self.scaffold.enabled));
+        out.push_str(&format!("auto_switch = {}\n", self.scaffold.auto_switch));
+        out.push_str(&format!("safe_walk = {}\n", self.scaffold.safe_walk));
+        out.push_str(&format!("tower = {}\n", self.scaffold.tower));
+        out.push_str(&format!("keep_y = {}\n", self.scaffold.keep_y));
+        out.push_str(&format!("swing_hand = {}\n", self.scaffold.swing_hand));
+        out.push_str(&format!("place_delay = {}\n", self.scaffold.place_delay));
         out
     }
 
@@ -180,6 +235,8 @@ impl SuiteConfig {
     pub fn from_toml(input: &str) -> Self {
         let mut cfg = Self::default();
         let mut section = String::new();
+        let mut saw_esp_section = false;
+        let mut saw_esp_outline = false;
 
         for raw_line in input.lines() {
             let line = strip_comment(raw_line).trim();
@@ -188,6 +245,9 @@ impl SuiteConfig {
             }
             if let Some(inner) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
                 section = inner.trim().to_ascii_lowercase();
+                if section == "esp" {
+                    saw_esp_section = true;
+                }
                 continue;
             }
             let Some((raw_key, raw_val)) = line.split_once('=') else {
@@ -260,6 +320,21 @@ impl SuiteConfig {
                 ("autofish", "detect_motion") => {
                     if let Some(b) = parse_bool(val) {
                         cfg.autofish.detect_motion = b;
+                    }
+                }
+                ("autofish", "anti_afk") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.autofish.anti_afk = b;
+                    }
+                }
+                ("autofish", "afk_interval") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.autofish.afk_interval_secs = autofish::Settings::clamp_ticks(
+                            v,
+                            autofish::MIN_AFK_INTERVAL_SECS,
+                            autofish::MAX_AFK_INTERVAL_SECS,
+                            autofish::DEFAULT_AFK_INTERVAL_SECS,
+                        );
                     }
                 }
                 ("xray", "enabled") => {
@@ -355,6 +430,12 @@ impl SuiteConfig {
                 ("esp", "enabled") => {
                     if let Some(b) = parse_bool(val) {
                         cfg.esp.enabled = b;
+                    }
+                }
+                ("esp", "outline") => {
+                    saw_esp_outline = true;
+                    if let Some(b) = parse_bool(val) {
+                        cfg.esp.show_outline = b;
                     }
                 }
                 ("esp", "box") => {
@@ -500,6 +581,71 @@ impl SuiteConfig {
                 ("elytra_finder", "seed") => {
                     cfg.elytra.custom_seed = parse_seed_str(val);
                 }
+                ("new_chunks", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.newchunks.enabled = b;
+                    }
+                }
+                ("new_chunks", "show_new") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.newchunks.show_new = b;
+                    }
+                }
+                ("new_chunks", "show_old") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.newchunks.show_old = b;
+                    }
+                }
+                ("new_chunks", "follow_player_y") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.newchunks.follow_player_y = b;
+                    }
+                }
+                ("new_chunks", "render_y") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.newchunks.render_y = NewChunksSettings::clamp_render_y(v);
+                    }
+                }
+                ("new_chunks", "fill") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.newchunks.show_fill = b;
+                    }
+                }
+                ("new_chunks", "outline") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.newchunks.show_outline = b;
+                    }
+                }
+                ("new_chunks", "through_walls") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.newchunks.through_walls = b;
+                    }
+                }
+                ("new_chunks", "range") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.newchunks.range = NewChunksSettings::clamp_range(v);
+                    }
+                }
+                ("new_chunks", "fill_alpha") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.newchunks.fill_alpha = NewChunksSettings::clamp_fill_alpha(v);
+                    }
+                }
+                ("new_chunks", "line_width") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.newchunks.line_width = NewChunksSettings::clamp_line_width(v);
+                    }
+                }
+                ("new_chunks", "new_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.newchunks.new_color = c;
+                    }
+                }
+                ("new_chunks", "old_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.newchunks.old_color = c;
+                    }
+                }
                 ("boat_fly", "enabled") => {
                     if let Some(b) = parse_bool(val) {
                         cfg.boatfly.enabled = b;
@@ -540,8 +686,62 @@ impl SuiteConfig {
                         cfg.boatfly.cancel_fall = b;
                     }
                 }
+                ("timer", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.timer.enabled = b;
+                    }
+                }
+                ("timer", "speed") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.timer.speed = TimerSettings::clamp_speed(v);
+                    }
+                }
+                ("scaffold", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.scaffold.enabled = b;
+                    }
+                }
+                ("scaffold", "auto_switch") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.scaffold.auto_switch = b;
+                    }
+                }
+                ("scaffold", "safe_walk") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.scaffold.safe_walk = b;
+                    }
+                }
+                ("scaffold", "tower") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.scaffold.tower = b;
+                    }
+                }
+                ("scaffold", "keep_y") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.scaffold.keep_y = b;
+                    }
+                }
+                ("scaffold", "swing_hand") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.scaffold.swing_hand = b;
+                    }
+                }
+                ("scaffold", "place_delay") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.scaffold.place_delay = ScaffoldSettings::clamp_delay(v);
+                    }
+                }
                 _ => {}
             }
+        }
+
+        // Smooth migration from pre-v1.5 configs that had box/fill ESP without `outline`:
+        // switch to glowing outlines + show_self while keeping all other ESP settings intact.
+        if saw_esp_section && !saw_esp_outline {
+            cfg.esp.show_outline = true;
+            cfg.esp.show_box = false;
+            cfg.esp.show_fill = false;
+            cfg.esp.show_self = true;
         }
 
         cfg.autofish.chat_feedback = cfg.chat_feedback;
@@ -606,6 +806,8 @@ mod tests {
         cfg.autofish.protect_rod = false;
         cfg.autofish.min_durability = 11;
         cfg.autofish.detect_motion = false;
+        cfg.autofish.anti_afk = false;
+        cfg.autofish.afk_interval_secs = 45;
         cfg.autofish.chat_feedback = false;
         cfg.xray.enabled = true;
         cfg.xray.show_valuable_ores = false;
@@ -617,6 +819,10 @@ mod tests {
         cfg.nofog.enabled = true;
         cfg.nofog.water = false;
         cfg.esp.enabled = true;
+        cfg.esp.show_outline = false;
+        cfg.esp.show_box = true;
+        cfg.esp.show_fill = true;
+        cfg.esp.show_self = false;
         cfg.esp.show_tracers = true;
         cfg.esp.through_walls = false;
         cfg.esp.range = 200.0;
@@ -629,12 +835,25 @@ mod tests {
         cfg.elytra.show_cities = false;
         cfg.elytra.show_predicted = false;
         cfg.elytra.show_beacon = false;
-        cfg.elytra.range = 1024.0;
+        cfg.elytra.range = 3200.0;
         cfg.elytra.line_width = 4.0;
         cfg.elytra.elytra_color = 0x0022_C55E;
         cfg.elytra.ship_color = 0x00FF_5555;
         cfg.elytra.city_color = 0x0060_A5FA;
         cfg.elytra.custom_seed = Some(-9876543210);
+        cfg.newchunks.enabled = true;
+        cfg.newchunks.show_new = false;
+        cfg.newchunks.show_old = true;
+        cfg.newchunks.follow_player_y = false;
+        cfg.newchunks.render_y = 64.0;
+        cfg.newchunks.show_fill = false;
+        cfg.newchunks.show_outline = false;
+        cfg.newchunks.through_walls = false;
+        cfg.newchunks.range = 512.0;
+        cfg.newchunks.fill_alpha = 0.40;
+        cfg.newchunks.line_width = 3.0;
+        cfg.newchunks.new_color = 0x0022_C55E;
+        cfg.newchunks.old_color = 0x00FA_CC15;
         cfg.boatfly.enabled = true;
         cfg.boatfly.horizontal_speed = 1.75;
         cfg.boatfly.vertical_speed = 0.85;
@@ -643,6 +862,15 @@ mod tests {
         cfg.boatfly.lock_yaw = false;
         cfg.boatfly.anti_kick = false;
         cfg.boatfly.cancel_fall = false;
+        cfg.timer.enabled = true;
+        cfg.timer.speed = 1.65;
+        cfg.scaffold.enabled = true;
+        cfg.scaffold.auto_switch = false;
+        cfg.scaffold.safe_walk = false;
+        cfg.scaffold.tower = false;
+        cfg.scaffold.keep_y = true;
+        cfg.scaffold.swing_hand = false;
+        cfg.scaffold.place_delay = 3;
 
         let serialized = cfg.to_toml();
         assert!(!serialized.contains("[xray]\nfullbright"));
@@ -673,11 +901,26 @@ mod tests {
             range = 99999
             seed = "hello"
 
+            [new_chunks]
+            enabled = true
+            range = 9999
+            render_y = -999
+            fill_alpha = 5.0
+            line_width = 0.1
+
             [boat_fly]
             enabled = true
             horizontal_speed = 50.0
             vertical_speed = -5.0
             glide_speed = 2.0
+
+            [timer]
+            enabled = true
+            speed = 99.0
+
+            [scaffold]
+            enabled = true
+            place_delay = 50
         "##;
         let parsed = SuiteConfig::from_toml(input);
         assert!(parsed.xray.enabled);
@@ -687,11 +930,25 @@ mod tests {
         assert_eq!(parsed.esp.color, 0x0012_AB34);
         assert_eq!(parsed.esp.sneak_color, crate::render::ESP_DEFAULT_SNEAK_COLOR);
         assert!(parsed.elytra.enabled);
-        assert_eq!(parsed.elytra.range, 2048.0);
+        assert_eq!(parsed.elytra.range, 5000.0);
         assert_eq!(parsed.elytra.custom_seed, Some(99_162_322));
+        assert!(parsed.newchunks.enabled);
+        assert_eq!(parsed.newchunks.range, 1024.0);
+        assert_eq!(parsed.newchunks.render_y, -64.0);
+        assert_eq!(parsed.newchunks.fill_alpha, 0.80);
+        assert_eq!(parsed.newchunks.line_width, 1.0);
         assert!(parsed.boatfly.enabled);
         assert_eq!(parsed.boatfly.horizontal_speed, 4.0);
         assert_eq!(parsed.boatfly.vertical_speed, 0.05);
         assert_eq!(parsed.boatfly.glide_speed, 0.25);
+        assert!(parsed.timer.enabled);
+        assert_eq!(parsed.timer.speed, 5.0);
+        assert!(parsed.scaffold.enabled);
+        assert_eq!(parsed.scaffold.place_delay, 10);
+        // Legacy [esp] without `outline` key migrates cleanly to outline + show_self
+        assert!(parsed.esp.show_outline);
+        assert!(!parsed.esp.show_box);
+        assert!(!parsed.esp.show_fill);
+        assert!(parsed.esp.show_self);
     }
 }

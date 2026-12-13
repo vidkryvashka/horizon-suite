@@ -1,21 +1,24 @@
 //! Horizon Suite — unified client-side native utility and render mod for Horizon 26.3 (`f1bb66f`).
 //!
 //! Includes:
-//! - **Config Panel** (`panel`): dedicated dark-glass in-game GUI opened with **Right Shift**.
+//! - **Config Panel** (`panel`): categorized dark-glass in-game GUI (**Render** vs **Interaction**)
+//!   with live rebound keybind display, opened with the configured menu key (default **Right Shift**).
 //! - **Persistent Config** (`config`): automatically saved/loaded from `<game_folder>/config/horizon_suite.toml`.
-//! - **Freecam** (`freecam`): detached flying camera with mouse-wheel speed & noclip.
-//! - **AutoFish** (`autofish`): automatic bite detection, reeling, recasting, and rod protection.
-//! - **X-Ray** (`xray`): chunk-mesher block filtering with live category toggles (independent of Gamma).
-//! - **Bridging** (`bridging`): client-side reach-around block placement (multiplayer & singleplayer).
-//! - **Gamma** (`render`): working fullbright & configurable gamma boost on both singleplayer and multiplayer servers.
-//! - **NoFog** (`render`): configurable fog removal per fog type (atmospheric, water, lava, snow).
-//! - **Player ESP** (`render`): 3D wireframe boxes, translucent fills, crosshair tracers, and
-//!   optional forced name tags with configurable colors, range, thickness, and depth mode.
-//! - **Elytra Dungeon Finder** (`elytra`): live End Ship / Elytra / End City chunk & entity scanner
-//!   with 3D highlight boxes, sky beacons, tracers, HUD radar, chat alerts, and vanilla seed-based
-//!   End City grid prediction.
-//! - **Boat Fly** (`boatfly`): smooth 3D flight while riding boats (WASD, Space up, Ctrl down,
-//!   hover/glide, camera yaw lock, multiplayer anti-kick, and no fall damage).
+//! - **Render Modules**:
+//!   - **X-Ray** (`xray`): chunk-mesher block filtering with live category toggles (independent of Gamma).
+//!   - **Gamma** (`render`): working fullbright & configurable gamma boost on singleplayer and multiplayer.
+//!   - **NoFog** (`render`): configurable fog removal per fog type (atmospheric, water, lava, snow).
+//!   - **Player ESP** (`render`): 3D wireframe boxes, translucent fills, crosshair tracers, and forced name tags.
+//!   - **Elytra Dungeon Finder** (`elytra`): long-range (up to 5,000m) End Ship / Elytra / End City
+//!     scanner with far-projected 3D beacons, boxes, tracers, HUD radar, chat alerts, and seed prediction.
+//!   - **NewChunks** (`newchunks`): highlights newly generated vs previously visited chunks via flowing
+//!     fluid packet updates and initial chunk palette scans.
+//! - **Interaction Modules**:
+//!   - **Freecam** (`freecam`): detached flying camera with mouse-wheel speed & noclip.
+//!   - **AutoFish** (`autofish`): automatic bite detection, reeling, recasting, and rod protection.
+//!   - **Bridging** (`bridging`): client-side reach-around block placement (multiplayer & singleplayer).
+//!   - **Boat Fly** (`boatfly`): smooth 3D flight while riding boats (WASD, Space up, Ctrl down,
+//!     hover/glide, camera yaw lock, multiplayer anti-kick, and no fall damage).
 
 mod autofish;
 mod boatfly;
@@ -23,65 +26,78 @@ mod bridging;
 mod config;
 mod elytra;
 mod freecam;
+mod keybinds;
+mod newchunks;
 mod panel;
 mod render;
+mod scaffold;
+mod timer;
 mod xray;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use autofish::{
-    Action as FishAction, BobberSnapshot, Controller as FishController, RodInfo, SoundCue,
-    TickInput as FishTickInput, classify_sound,
+    Action as FishAction, AfkController, AfkStrafe, BobberSnapshot, Controller as FishController,
+    RodInfo, SoundCue, TickInput as FishTickInput, classify_sound,
 };
 use boatfly::{BoatFlyController, BoatFlyInput};
+use bridging::runtime::{Aabb as BridgeAabb, Block as BridgeBlock, World as BridgeWorld};
 use config::{CONFIG_FILE_NAME, SuiteConfig};
 use elytra::{
     END_DIMENSION_ID, ElytraSettings, ElytraTracker, RenderTarget, SiteKind, cardinal_dir,
-    relative_bearing,
+    project_within_far, relative_bearing,
+};
+use keybinds::{
+    DEFAULT_KEY_AUTOFISH, DEFAULT_KEY_BOATFLY, DEFAULT_KEY_BRIDGING, DEFAULT_KEY_ELYTRA,
+    DEFAULT_KEY_ESP, DEFAULT_KEY_FREECAM, DEFAULT_KEY_GAMMA, DEFAULT_KEY_MENU,
+    DEFAULT_KEY_NEWCHUNKS, DEFAULT_KEY_NOFOG, DEFAULT_KEY_SCAFFOLD, DEFAULT_KEY_TIMER,
+    DEFAULT_KEY_XRAY, KEY_AUTOFISH, KEY_BOATFLY, KEY_BRIDGING, KEY_ELYTRA, KEY_ESP, KEY_FREECAM,
+    KEY_GAMMA, KEY_MENU, KEY_NEWCHUNKS, KEY_NOFOG, KEY_SCAFFOLD, KEY_TIMER, KEY_XRAY,
+    SuiteKeybinds,
 };
 use mod_api::{
-    self, BlockPart, BlockRenderVisibilityEvent, CameraPoseEvent, CameraType,
+    self, BlockMetadata, BlockPart, BlockRenderVisibilityEvent, CameraPoseEvent, CameraType,
     ClientDisconnectingEvent, ClientHost, ClientLevelUnloadEvent, ClientTickPostEvent, ConfigPath,
-    DrawContext, Flow, FogType, GuiRenderPostEvent, Hand, Hooks, HostSide, InputKeyEvent,
-    InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent, KeyAction,
-    KeyRegistration, LoopContext, MouseScrollingEvent, MovementInputEvent, PlaySoundEvent,
-    PlayerRef, Registrar, RegistrationContext, RenderFogEvent, RenderLevelStage,
-    RenderLevelStageEvent, RenderNameTagEvent, RenderPlayerPreEvent, RightClickItemEvent,
-    ScreenClosingEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
-    ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
-    ScreenRenderPostEvent, Text, WorldDepth, WorldLine, WorldQuad,
+    DrawContext, EntityOutlineEvent, Flow, FogType, GuiRenderPostEvent, Hand, Hooks,
+    HostBlockStates, HostSide, Identifier, InputKeyEvent, InteractionAttempt, InteractionKey,
+    InteractionKeyMappingTriggeredEvent, KeyAction, KeyRegistration, LevelRef, LoopContext,
+    MouseScrollingEvent, MovementInputEvent, PlaySoundEvent, PlayerRef, Registrar,
+    RegistrationContext, RenderFogEvent, RenderLevelStage, RenderLevelStageEvent,
+    RenderNameTagEvent, RenderPlayerPreEvent, RightClickItemEvent, ScreenClosingEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
+    ServerboundPlayPacket, Text, TickTargetMillisEvent, WorldDepth, WorldLine, WorldQuad,
 };
-use panel::{PanelAction, PanelCanvas, PanelState};
+use newchunks::{ChunkAge, ChunkRenderTarget, NewChunksSettings, NewChunksTracker};
+use panel::{PanelAction, PanelCanvas, PanelContext, PanelState};
 use render::{
     EspSettings, FogKind, GammaCommand, GammaController, NOFOG_END, NOFOG_START, box_center,
     box_edges, box_faces, desired_gamma, fallback_player_box, pack_argb, tracer_origin,
     within_range,
 };
+use scaffold::{
+    ScaffoldController, ScaffoldSettings, encode_set_carried_item, find_placement,
+    is_scaffold_block, should_safe_walk,
+};
 use xray::{Settings as XraySettings, should_hide};
 
+pub use boatfly::BoatFlyStep;
 pub use elytra::{
     ChunkObservation, ELYTRA_ITEM_ID, ScanBatch, TAG_BREWING_STAND, TAG_CITY_ACCENT,
     TAG_DRAGON_HEAD, TAG_NONE, TAG_PURPUR, classify_block_name as elytra_classify_block,
 };
-pub use boatfly::BoatFlyStep;
 pub use freecam::turn;
+pub use keybinds::ALL_DEFAULTS as KEYBIND_DEFAULTS;
+pub use newchunks::{NewChunksBatch, is_flowing_fluid_state as newchunks_is_flowing_fluid};
+pub use scaffold::is_scaffold_block as scaffold_is_valid_block;
+pub use xray::{
+    BIT_ENABLED as XRAY_BIT_ENABLED, classify_block_bits as xray_classify_block_bits,
+    should_hide_bits as xray_should_hide_bits,
+};
 
 const ID: &str = "horizon_suite";
-
-const KEY_MENU: &str = "menu";
-const KEY_FREECAM: &str = "freecam_toggle";
-const KEY_AUTOFISH: &str = "autofish_toggle";
-const KEY_XRAY: &str = "xray_toggle";
-const KEY_BRIDGING: &str = "bridging_toggle";
-const KEY_GAMMA: &str = "gamma_toggle";
-const KEY_NOFOG: &str = "nofog_toggle";
-const KEY_ESP: &str = "esp_toggle";
-const KEY_ELYTRA: &str = "elytra_toggle";
-const KEY_BOATFLY: &str = "boatfly_toggle";
-
-const RIGHT_SHIFT_KEY: &str = "key.keyboard.right.shift";
 
 const MOVES: [&str; 7] = [
     "key.keyboard.w",
@@ -104,76 +120,12 @@ const PLAYER_KIND_ID: &str = "minecraft:player";
 const BOBBER_SCAN_RADIUS: f64 = 36.0;
 const MAX_QUEUED_SOUNDS: usize = 32;
 
+const KEYBIND_SYNC_INTERVAL_TICKS: u8 = 10;
 const ELYTRA_SCAN_INTERVAL_TICKS: u8 = 5;
+const NEWCHUNKS_SCAN_INTERVAL_TICKS: u8 = 5;
 const ELYTRA_BEACON_TOP_Y: f64 = 256.0;
 const ELYTRA_HUD_MAX_ROWS: usize = 5;
-
-/// Broad vanilla block tags covering terrain, foliage, fluids, wood, stone, and surface blocks.
-const XRAY_BLOCK_TAGS: &[&str] = &[
-    "minecraft:mineable/pickaxe",
-    "minecraft:mineable/shovel",
-    "minecraft:mineable/axe",
-    "minecraft:mineable/hoe",
-    "minecraft:replaceable",
-    "minecraft:base_stone_overworld",
-    "minecraft:base_stone_nether",
-    "minecraft:dirt",
-    "minecraft:sand",
-    "minecraft:terracotta",
-    "minecraft:ice",
-    "minecraft:snow",
-    "minecraft:leaves",
-    "minecraft:logs",
-    "minecraft:planks",
-    "minecraft:wool",
-    "minecraft:wool_carpets",
-    "minecraft:flowers",
-    "minecraft:saplings",
-    "minecraft:corals",
-    "minecraft:coral_blocks",
-    "minecraft:wall_corals",
-    "minecraft:impermeable",
-    "minecraft:climbable",
-    "minecraft:crops",
-    "minecraft:cave_vines",
-];
-
-/// Vanilla blocks that may not belong to the tags above.
-const XRAY_EXTRA_BLOCKS: &[&str] = &[
-    "minecraft:bedrock",
-    "minecraft:water",
-    "minecraft:lava",
-    "minecraft:kelp",
-    "minecraft:kelp_plant",
-    "minecraft:seagrass",
-    "minecraft:tall_seagrass",
-    "minecraft:bubble_column",
-    "minecraft:glass",
-    "minecraft:tinted_glass",
-    "minecraft:glass_pane",
-    "minecraft:cobweb",
-    "minecraft:sugar_cane",
-    "minecraft:cactus",
-    "minecraft:lily_pad",
-    "minecraft:brown_mushroom",
-    "minecraft:red_mushroom",
-    "minecraft:crimson_fungus",
-    "minecraft:warped_fungus",
-    "minecraft:crimson_roots",
-    "minecraft:warped_roots",
-    "minecraft:nether_sprouts",
-    "minecraft:glowstone",
-    "minecraft:sea_lantern",
-    "minecraft:slime_block",
-    "minecraft:honey_block",
-    "minecraft:amethyst_cluster",
-    "minecraft:small_amethyst_bud",
-    "minecraft:medium_amethyst_bud",
-    "minecraft:large_amethyst_bud",
-    "minecraft:budding_amethyst",
-    "minecraft:reinforced_deepslate",
-    "minecraft:barrier",
-];
+const ELYTRA_WORLD_MAX_PREDICTED: usize = 12;
 
 struct SharedState {
     config_loaded: bool,
@@ -183,14 +135,21 @@ struct SharedState {
     gamma_ctrl: GammaController,
     seen_players: HashSet<u32>,
     fish: FishController,
+    fish_afk: AfkController,
     sounds: Vec<SoundCue>,
     panel: PanelState,
+    keybinds: SuiteKeybinds,
+    keybind_sync_cooldown: u8,
     close_panel_requested: bool,
     toggle_freecam_requested: bool,
     elytra_tracker: ElytraTracker,
     elytra_scan_cooldown: u8,
+    newchunks_tracker: NewChunksTracker,
+    newchunks_scan_cooldown: u8,
     boatfly_ctrl: BoatFlyController,
     boatfly_input: BoatFlyInput,
+    scaffold_ctrl: ScaffoldController,
+    scaffold_jumping: bool,
 }
 
 impl Default for SharedState {
@@ -204,14 +163,21 @@ impl Default for SharedState {
             gamma_ctrl: GammaController::default(),
             seen_players: HashSet::new(),
             fish: FishController::default(),
+            fish_afk: AfkController::default(),
             sounds: Vec::new(),
             panel: PanelState::default(),
+            keybinds: SuiteKeybinds::default(),
+            keybind_sync_cooldown: 0,
             close_panel_requested: false,
             toggle_freecam_requested: false,
             elytra_tracker: ElytraTracker::default(),
             elytra_scan_cooldown: 0,
+            newchunks_tracker: NewChunksTracker::default(),
+            newchunks_scan_cooldown: 0,
             boatfly_ctrl: BoatFlyController::default(),
             boatfly_input: BoatFlyInput::default(),
+            scaffold_ctrl: ScaffoldController::default(),
+            scaffold_jumping: false,
         }
     }
 }
@@ -219,6 +185,14 @@ impl Default for SharedState {
 static STATE: OnceLock<Mutex<SharedState>> = OnceLock::new();
 static BRIDGING_ENABLED: AtomicBool = AtomicBool::new(true);
 static ELYTRA_SCAN_DUE: AtomicBool = AtomicBool::new(false);
+static KEYBIND_SYNC_DUE: AtomicBool = AtomicBool::new(true);
+static NEWCHUNKS_ACTIVE: AtomicBool = AtomicBool::new(false);
+static NEWCHUNKS_SCAN_DUE: AtomicBool = AtomicBool::new(false);
+static CAMERA_FAR_BITS: AtomicU32 = AtomicU32::new(512.0_f32.to_bits());
+static AUTO_SEED_PROBED: AtomicBool = AtomicBool::new(false);
+static XRAY_BITS: AtomicU16 = AtomicU16::new(0);
+static SCAFFOLD_ACTIVE: AtomicBool = AtomicBool::new(false);
+static SCAFFOLD_HOTBAR_SLOT: AtomicU8 = AtomicU8::new(u8::MAX);
 
 fn state() -> &'static Mutex<SharedState> {
     STATE.get_or_init(|| Mutex::new(SharedState::default()))
@@ -249,6 +223,9 @@ fn save_config_to_disk(host: &dyn ClientHost, cfg: &SuiteConfig) {
 
 fn sync_atomics(cfg: &SuiteConfig) {
     BRIDGING_ENABLED.store(cfg.bridging_enabled, Ordering::Relaxed);
+    NEWCHUNKS_ACTIVE.store(cfg.newchunks.enabled, Ordering::Relaxed);
+    XRAY_BITS.store(cfg.xray.to_bits(), Ordering::Relaxed);
+    SCAFFOLD_ACTIVE.store(cfg.scaffold.enabled, Ordering::Relaxed);
 }
 
 fn ensure_config_loaded(host: &dyn ClientHost, guard: &mut SharedState) {
@@ -290,11 +267,29 @@ fn apply_panel_action(host: &dyn ClientHost, action: PanelAction, guard: &mut Sh
         ELYTRA_SCAN_DUE.store(true, Ordering::Release);
     }
 
+    if action.clear_newchunks_cache {
+        guard.newchunks_tracker.clear();
+        guard.newchunks_scan_cooldown = 0;
+        if guard.cfg.newchunks.enabled {
+            NEWCHUNKS_SCAN_DUE.store(true, Ordering::Release);
+        }
+    } else if (action.config_changed || action.reload_now) && guard.cfg.newchunks.enabled {
+        guard.newchunks_scan_cooldown = 0;
+        NEWCHUNKS_SCAN_DUE.store(true, Ordering::Release);
+    }
+
     if action.close_panel {
         guard.close_panel_requested = true;
     }
     if action.toggle_freecam {
         guard.toggle_freecam_requested = true;
+    }
+}
+
+/// Mixin entrypoint: caches the current camera far clip plane (`depth_far`) for distant ESP projection.
+pub fn set_camera_far(far: f32) {
+    if far.is_finite() && far > 64.0 {
+        CAMERA_FAR_BITS.store(far.to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -307,6 +302,20 @@ pub fn take_gamma_command(settings_gamma: f32, renderer_gamma: Option<f32>) -> G
     guard
         .gamma_ctrl
         .next_command(target, settings_gamma, renderer_gamma)
+}
+
+/// Mixin entrypoint: atomically consumes a scheduled live keybind sync request.
+pub fn take_keybind_sync_request() -> bool {
+    KEYBIND_SYNC_DUE.swap(false, Ordering::AcqRel)
+}
+
+/// Mixin entrypoint: updates live user-bound keybinds read from Horizon's `settings.mods`.
+pub fn submit_keybinds(updates: Vec<(&str, String, u32)>) {
+    if let Ok(mut guard) = state().lock() {
+        for (id, key, modifiers) in updates {
+            guard.keybinds.set(id, key, modifiers);
+        }
+    }
 }
 
 /// Mixin entrypoint: atomically consumes a scheduled Elytra Finder scan request.
@@ -332,12 +341,83 @@ pub fn elytra_chunk_stamps() -> HashMap<(i32, i32), usize> {
         .unwrap_or_default()
 }
 
+/// Mixin entrypoint: atomically claims a one-shot singleplayer world-seed probe per world session.
+pub fn take_auto_seed_probe() -> bool {
+    let in_world = state().lock().map(|g| g.in_world).unwrap_or(false);
+    if !in_world {
+        return false;
+    }
+    !AUTO_SEED_PROBED.swap(true, Ordering::AcqRel)
+}
+
+/// Mixin entrypoint: stores the singleplayer world seed queried from the integrated server.
+pub fn set_elytra_auto_seed(seed: i64) {
+    if let Ok(mut guard) = state().lock() {
+        guard.elytra_tracker.set_auto_seed(seed);
+    }
+}
+
 /// Mixin entrypoint: submits chunk & item-frame scan results to the Elytra Finder tracker.
 pub fn submit_elytra_scan(batch: ScanBatch) {
     if let Ok(mut guard) = state().lock() {
         let settings = guard.cfg.elytra;
         guard.elytra_tracker.apply_scan(batch, settings);
     }
+}
+
+/// Mixin entrypoint: fast atomic check for whether NewChunks should inspect `server_block` updates.
+pub fn newchunks_active() -> bool {
+    NEWCHUNKS_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Mixin entrypoint: records a live server flowing-fluid block update in chunk `(cx, cz)`.
+pub fn notify_newchunks_fluid_update(cx: i32, cz: i32) {
+    if let Ok(mut guard) = state().lock()
+        && guard.in_world
+        && guard.cfg.newchunks.enabled
+    {
+        guard.newchunks_tracker.record_fluid_update(cx, cz);
+    }
+}
+
+/// Mixin entrypoint: atomically consumes a scheduled initial-chunk NewChunks palette scan request.
+pub fn take_newchunks_scan_request() -> bool {
+    NEWCHUNKS_SCAN_DUE.swap(false, Ordering::AcqRel)
+}
+
+/// Mixin entrypoint: returns a snapshot of chunks already classified by NewChunks.
+pub fn newchunks_seen_snapshot() -> HashSet<(i32, i32)> {
+    state()
+        .lock()
+        .map(|g| g.newchunks_tracker.seen_snapshot())
+        .unwrap_or_default()
+}
+
+/// Mixin entrypoint: submits newly seen chunk flowing-fluid initial scans to the NewChunks tracker.
+pub fn submit_newchunks_scan(batch: NewChunksBatch) {
+    if let Ok(mut guard) = state().lock() {
+        guard.newchunks_tracker.apply_batch(batch);
+    }
+}
+
+/// Mixin entrypoint: fast lock-free check for whether X-Ray is currently active (suppresses LOD).
+pub fn xray_active() -> bool {
+    (XRAY_BITS.load(Ordering::Relaxed) & XRAY_BIT_ENABLED) != 0
+}
+
+/// Mixin entrypoint: lock-free packed X-Ray settings bitmask for O(1) visibility filtering.
+pub fn xray_settings_bits() -> u16 {
+    XRAY_BITS.load(Ordering::Relaxed)
+}
+
+/// Mixin entrypoint: fast atomic check for whether Scaffold is currently active.
+pub fn scaffold_active() -> bool {
+    SCAFFOLD_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Mixin entrypoint: caches the first hotbar slot (`0..=8`) holding a valid scaffold block.
+pub fn set_scaffold_hotbar_slot(slot: Option<u8>) {
+    SCAFFOLD_HOTBAR_SLOT.store(slot.filter(|&s| s < 9).unwrap_or(u8::MAX), Ordering::Relaxed);
 }
 
 /// Mixin entrypoint called from `src/mixins/boatfly.rs` right before `Boat::take_movement`.
@@ -506,18 +586,179 @@ fn scan_bobbers(host: &dyn ClientHost, player: PlayerRef, center: [f64; 3]) -> V
 fn reset_world_state() {
     let _ = freecam::stop();
     ELYTRA_SCAN_DUE.store(false, Ordering::Relaxed);
+    NEWCHUNKS_SCAN_DUE.store(false, Ordering::Relaxed);
+    AUTO_SEED_PROBED.store(false, Ordering::Relaxed);
+    SCAFFOLD_HOTBAR_SLOT.store(u8::MAX, Ordering::Relaxed);
     if let Ok(mut guard) = state().lock() {
         guard.in_world = false;
         guard.seen_players.clear();
         guard.fish.reset();
+        let afk_interval = guard.cfg.autofish.afk_interval_secs;
+        guard.fish_afk.reset(afk_interval);
         guard.sounds.clear();
         guard.close_panel_requested = false;
         guard.toggle_freecam_requested = false;
         guard.panel.on_close();
         guard.elytra_tracker.reset();
         guard.elytra_scan_cooldown = 0;
+        guard.newchunks_tracker.reset();
+        guard.newchunks_scan_cooldown = 0;
         guard.boatfly_ctrl.reset();
         guard.boatfly_input = BoatFlyInput::default();
+        guard.scaffold_ctrl.reset();
+        guard.scaffold_jumping = false;
+    }
+}
+
+struct ClientBlockWorld<'a> {
+    host: &'a dyn ClientHost,
+    level: LevelRef,
+}
+
+impl BridgeWorld for ClientBlockWorld<'_> {
+    fn block(&self, pos: [i32; 3]) -> Option<BridgeBlock> {
+        if !self.level.is_loaded(self.host, pos)
+            || self.level.in_world_bounds(self.host, pos) != Some(true)
+        {
+            return None;
+        }
+        let state = self.level.block_state(self.host, pos)?;
+        let states = self.host.block_states();
+        let name = states.name(state.block()).ok()?.to_string();
+        let replaceable = states.replaceable(state).unwrap_or(false);
+        let liquid = self
+            .level
+            .fluid_state(self.host, pos)
+            .map(|f| !f.is_empty())
+            .unwrap_or_else(|| {
+                matches!(
+                    name.as_str(),
+                    "minecraft:water" | "minecraft:lava" | "minecraft:bubble_column"
+                )
+            });
+        Some(BridgeBlock::new(name, replaceable, liquid))
+    }
+}
+
+fn pick_scaffold_source(
+    host: &dyn ClientHost,
+    player: PlayerRef,
+    auto_switch: bool,
+) -> Option<(Hand, Option<u8>)> {
+    let living = host.living(player.entity())?;
+    for hand in [Hand::Main, Hand::Off] {
+        if let Some(stack) = living.hand_item(host, hand)
+            && let Some(block) = host.item_block(stack.item())
+            && host
+                .block_states()
+                .name(block)
+                .is_ok_and(is_scaffold_block)
+        {
+            return Some((hand, None));
+        }
+    }
+    if !auto_switch {
+        return None;
+    }
+    let cached = SCAFFOLD_HOTBAR_SLOT.load(Ordering::Relaxed);
+    if cached < 9 {
+        return Some((Hand::Main, Some(cached)));
+    }
+    None
+}
+
+fn tick_scaffold(host: &mut dyn ClientHost, settings: ScaffoldSettings, jumping: bool) {
+    if !settings.enabled || host.is_paused() || !host.playing() || freecam::active() {
+        if let Ok(mut guard) = state().lock() {
+            guard.scaffold_ctrl.reset();
+        }
+        return;
+    }
+
+    let ready = {
+        let Ok(mut guard) = state().lock() else {
+            return;
+        };
+        guard.scaffold_ctrl.tick_cooldown();
+        guard.scaffold_ctrl.ready()
+    };
+    if !ready {
+        return;
+    }
+
+    let ro: &dyn ClientHost = &*host;
+    let Some(player) = ro.local_player() else {
+        return;
+    };
+    if player.is_spectator(ro).unwrap_or(false) {
+        return;
+    }
+    let Some(level) = player.level(ro) else {
+        return;
+    };
+    let entity = player.entity();
+    let Some(feet_pos) = entity.position(ro) else {
+        return;
+    };
+    let Some([bmin, bmax]) = entity
+        .bounding_box(ro)
+        .or_else(|| Some(fallback_player_box(feet_pos)))
+    else {
+        return;
+    };
+    let Some((hand, switch_slot)) = pick_scaffold_source(ro, player, settings.auto_switch) else {
+        return;
+    };
+
+    let on_ground = entity.on_ground(ro).unwrap_or(false);
+    let target_y = {
+        let Ok(mut guard) = state().lock() else {
+            return;
+        };
+        guard
+            .scaffold_ctrl
+            .target_y(settings, feet_pos[1], on_ground, jumping)
+    };
+
+    let world = ClientBlockWorld { host: ro, level };
+    let Some(hit) = find_placement(&world, feet_pos, target_y, BridgeAabb::new(bmin, bmax)) else {
+        return;
+    };
+
+    let current_slot = player.selected_slot(ro).map(|s| s as u8);
+    if let Some(slot) = switch_slot
+        && current_slot != Some(slot)
+    {
+        if host.select_hotbar_slot(slot).is_err() {
+            return;
+        }
+        if let Ok(carried_id) = Identifier::parse("minecraft:set_carried_item") {
+            let _ = host.send_packet(ServerboundPlayPacket::new(
+                carried_id,
+                encode_set_carried_item(slot),
+            ));
+        }
+    }
+
+    let Ok(use_id) = Identifier::parse("minecraft:use_item_on") else {
+        return;
+    };
+    let place_pkt = ServerboundPlayPacket::new(
+        use_id,
+        bridging::support::encode_use_item_on(hand, hit.support_pos, hit.face, 0),
+    );
+    if host.send_packet(place_pkt).is_ok() {
+        if settings.swing_hand
+            && let Ok(swing_id) = Identifier::parse("minecraft:swing")
+        {
+            let _ = host.send_packet(ServerboundPlayPacket::new(
+                swing_id,
+                bridging::support::encode_swing(hand),
+            ));
+        }
+        if let Ok(mut guard) = state().lock() {
+            guard.scaffold_ctrl.on_placed(settings);
+        }
     }
 }
 
@@ -691,6 +932,8 @@ fn draw_elytra_esp(
     }
 
     let cam_pos = event.view.camera;
+    let camera_far = f64::from(f32::from_bits(CAMERA_FAR_BITS.load(Ordering::Relaxed)));
+    let safe_far = (camera_far * 0.78).clamp(96.0, 1600.0);
     let depth = if cfg.through_walls {
         WorldDepth::ThroughWalls
     } else {
@@ -719,17 +962,42 @@ fn draw_elytra_esp(
         let rgb = cfg.color_for(target.kind);
         let [bmin, bmax] = target.bounds;
         let center = box_center(bmin, bmax);
+        let (draw_center, is_distant) = project_within_far(cam_pos, center, safe_far);
 
         if cfg.show_box {
+            let (box_min, box_max) = if is_distant {
+                // Draw a crisp horizon beacon box along the exact ray when target is beyond GPU far clip.
+                let half = match target.kind {
+                    SiteKind::Elytra => 3.5,
+                    SiteKind::EndShip => 4.0,
+                    SiteKind::EndCity => 4.5,
+                    SiteKind::Predicted => 3.5,
+                };
+                (
+                    [
+                        draw_center[0] - half,
+                        draw_center[1] - half,
+                        draw_center[2] - half,
+                    ],
+                    [
+                        draw_center[0] + half,
+                        draw_center[1] + half,
+                        draw_center[2] + half,
+                    ],
+                )
+            } else {
+                (bmin, bmax)
+            };
+
             let fill_alpha = match target.kind {
                 SiteKind::Elytra => 0.26,
                 SiteKind::EndShip => 0.18,
                 SiteKind::EndCity => 0.11,
-                SiteKind::Predicted => 0.08,
+                SiteKind::Predicted => 0.10,
             };
             if quad_budget >= 6 {
                 let fill_color = pack_argb(rgb, fill_alpha);
-                for corners in box_faces(bmin, bmax) {
+                for corners in box_faces(box_min, box_max) {
                     quads.push(WorldQuad::new(corners, fill_color, depth));
                 }
                 quad_budget -= 6;
@@ -737,12 +1005,12 @@ fn draw_elytra_esp(
 
             if line_budget >= 12 {
                 let edge_alpha = if target.kind == SiteKind::Predicted {
-                    0.75
+                    0.80
                 } else {
                     1.0
                 };
                 let edge_color = pack_argb(rgb, edge_alpha);
-                for (from, to) in box_edges(bmin, bmax) {
+                for (from, to) in box_edges(box_min, box_max) {
                     lines.push(WorldLine::new(from, to, edge_color, cfg.line_width, depth));
                 }
                 line_budget -= 12;
@@ -750,31 +1018,51 @@ fn draw_elytra_esp(
         }
 
         if cfg.show_beacon {
-            let (radius, beam_alpha) = match target.kind {
+            let (base_radius, beam_alpha): (f64, f32) = match target.kind {
                 SiteKind::Elytra => (0.35, 0.24),
                 SiteKind::EndShip => (0.55, 0.18),
-                SiteKind::EndCity => (0.75, 0.12),
-                SiteKind::Predicted => (0.60, 0.10),
+                SiteKind::EndCity => (0.75, 0.14),
+                SiteKind::Predicted => (0.65, 0.12),
             };
-            let y0 = bmin[1].min(center[1]);
-            let y1 = bmax[1].max(ELYTRA_BEACON_TOP_Y);
+            let (bx, bz, y0, y1, radius) = if is_distant {
+                // Keep projected pillar comfortably inside the far clip sphere while remaining tall on the horizon.
+                let half_h = (safe_far * 0.28).clamp(32.0, 120.0);
+                let y0 = (draw_center[1] - half_h * 0.45).max(-32.0);
+                let y1 = (draw_center[1] + half_h).min(ELYTRA_BEACON_TOP_Y + 64.0);
+                (
+                    draw_center[0],
+                    draw_center[2],
+                    y0,
+                    y1,
+                    (base_radius * 2.2).max(1.2),
+                )
+            } else {
+                (
+                    center[0],
+                    center[2],
+                    bmin[1].min(center[1]),
+                    bmax[1].max(ELYTRA_BEACON_TOP_Y),
+                    base_radius,
+                )
+            };
+
             if quad_budget >= 4 {
                 let beam_color = pack_argb(rgb, beam_alpha);
-                for corners in beacon_side_faces(center[0], center[2], y0, y1, radius) {
+                for corners in beacon_side_faces(bx, bz, y0, y1, radius) {
                     quads.push(WorldQuad::new(corners, beam_color, depth));
                 }
                 quad_budget -= 4;
             }
             if line_budget >= 1 {
                 let core_alpha = if target.kind == SiteKind::Predicted {
-                    0.70
+                    0.75
                 } else {
                     0.95
                 };
                 let core_color = pack_argb(rgb, core_alpha);
                 lines.push(WorldLine::new(
-                    [center[0], y0, center[2]],
-                    [center[0], y1, center[2]],
+                    [bx, y0, bz],
+                    [bx, y1, bz],
                     core_color,
                     (cfg.line_width * 1.15).min(6.0),
                     depth,
@@ -787,19 +1075,88 @@ fn draw_elytra_esp(
             && line_budget >= 1
         {
             let tracer_alpha = if target.kind == SiteKind::Predicted {
-                0.65
+                0.70
             } else {
                 0.92
             };
             let tracer_color = pack_argb(rgb, tracer_alpha);
             lines.push(WorldLine::new(
                 origin,
-                center,
+                draw_center,
                 tracer_color,
                 cfg.line_width,
                 depth,
             ));
             line_budget -= 1;
+        }
+    }
+
+    if !quads.is_empty() {
+        let _ = event.draw.quads(&quads);
+    }
+    if !lines.is_empty() {
+        let _ = event.draw.lines(&lines);
+    }
+}
+
+fn draw_newchunks(
+    event: &mut RenderLevelStageEvent<'_>,
+    cfg: NewChunksSettings,
+    player_y: f64,
+    targets: &[ChunkRenderTarget],
+) {
+    if !cfg.enabled || targets.is_empty() || (!cfg.show_fill && !cfg.show_outline) {
+        return;
+    }
+
+    let y = NewChunksTracker::resolved_render_y(cfg, player_y);
+    let cam_above = event.view.camera[1] >= y;
+    let depth = if cfg.through_walls {
+        WorldDepth::ThroughWalls
+    } else {
+        WorldDepth::Tested
+    };
+
+    let usage = event.draw.usage();
+    let mut line_budget = usage.line_capacity.saturating_sub(usage.lines) as usize;
+    let mut quad_budget = usage.quad_capacity.saturating_sub(usage.quads) as usize;
+
+    let mut quads: Vec<WorldQuad> = Vec::new();
+    let mut lines: Vec<WorldLine> = Vec::new();
+
+    for target in targets {
+        let rgb = match target.age {
+            ChunkAge::New => cfg.new_color,
+            ChunkAge::Old => cfg.old_color,
+        };
+        let x0 = f64::from(target.chunk.0 * 16);
+        let z0 = f64::from(target.chunk.1 * 16);
+        let x1 = x0 + 16.0;
+        let z1 = z0 + 16.0;
+
+        let p00 = [x0, y, z0];
+        let p01 = [x0, y, z1];
+        let p11 = [x1, y, z1];
+        let p10 = [x1, y, z0];
+
+        if cfg.show_fill && cfg.fill_alpha > 0.0 && quad_budget >= 1 {
+            let fill_color = pack_argb(rgb, cfg.fill_alpha);
+            let corners = if cam_above {
+                [p00, p01, p11, p10]
+            } else {
+                [p01, p00, p10, p11]
+            };
+            quads.push(WorldQuad::new(corners, fill_color, depth));
+            quad_budget -= 1;
+        }
+
+        if cfg.show_outline && line_budget >= 4 {
+            let edge_color = pack_argb(rgb, 0.92);
+            lines.push(WorldLine::new(p00, p10, edge_color, cfg.line_width, depth));
+            lines.push(WorldLine::new(p10, p11, edge_color, cfg.line_width, depth));
+            lines.push(WorldLine::new(p11, p01, edge_color, cfg.line_width, depth));
+            lines.push(WorldLine::new(p01, p00, edge_color, cfg.line_width, depth));
+            line_budget -= 4;
         }
     }
 
@@ -930,37 +1287,39 @@ fn draw_elytra_hud(
 impl Hooks for Mod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         let keys = [
-            KeyRegistration::new(KEY_MENU, RIGHT_SHIFT_KEY).label("key.horizon_suite.menu"),
-            KeyRegistration::new(KEY_FREECAM, "key.keyboard.u")
+            KeyRegistration::new(KEY_MENU, DEFAULT_KEY_MENU).label("key.horizon_suite.menu"),
+            KeyRegistration::new(KEY_FREECAM, DEFAULT_KEY_FREECAM)
                 .label("key.horizon_suite.freecam_toggle"),
-            KeyRegistration::new(KEY_AUTOFISH, "key.keyboard.k")
+            KeyRegistration::new(KEY_AUTOFISH, DEFAULT_KEY_AUTOFISH)
                 .label("key.horizon_suite.autofish_toggle"),
-            KeyRegistration::new(KEY_XRAY, "key.keyboard.x")
+            KeyRegistration::new(KEY_XRAY, DEFAULT_KEY_XRAY)
                 .label("key.horizon_suite.xray_toggle"),
-            KeyRegistration::new(KEY_BRIDGING, "key.keyboard.b")
+            KeyRegistration::new(KEY_BRIDGING, DEFAULT_KEY_BRIDGING)
                 .label("key.horizon_suite.bridging_toggle"),
-            KeyRegistration::new(KEY_GAMMA, "key.keyboard.g")
+            KeyRegistration::new(KEY_GAMMA, DEFAULT_KEY_GAMMA)
                 .label("key.horizon_suite.gamma_toggle"),
-            KeyRegistration::new(KEY_NOFOG, "key.keyboard.n")
+            KeyRegistration::new(KEY_NOFOG, DEFAULT_KEY_NOFOG)
                 .label("key.horizon_suite.nofog_toggle"),
-            KeyRegistration::new(KEY_ESP, "key.keyboard.j")
-                .label("key.horizon_suite.esp_toggle"),
-            KeyRegistration::new(KEY_ELYTRA, "key.keyboard.y")
+            KeyRegistration::new(KEY_ESP, DEFAULT_KEY_ESP).label("key.horizon_suite.esp_toggle"),
+            KeyRegistration::new(KEY_ELYTRA, DEFAULT_KEY_ELYTRA)
                 .label("key.horizon_suite.elytra_toggle"),
-            KeyRegistration::new(KEY_BOATFLY, "key.keyboard.v")
+            KeyRegistration::new(KEY_NEWCHUNKS, DEFAULT_KEY_NEWCHUNKS)
+                .label("key.horizon_suite.newchunks_toggle"),
+            KeyRegistration::new(KEY_BOATFLY, DEFAULT_KEY_BOATFLY)
                 .label("key.horizon_suite.boatfly_toggle"),
+            KeyRegistration::new(KEY_TIMER, DEFAULT_KEY_TIMER)
+                .label("key.horizon_suite.timer_toggle"),
+            KeyRegistration::new(KEY_SCAFFOLD, DEFAULT_KEY_SCAFFOLD)
+                .label("key.horizon_suite.scaffold_toggle"),
         ];
         for key in keys {
             r.register_key_mapping(key);
         }
 
-        for tag in XRAY_BLOCK_TAGS {
-            r.block_part_tag(tag, XrayPart);
-        }
-        for block_id in XRAY_EXTRA_BLOCKS {
-            let key = r.block_key(block_id);
-            r.block_part(key, XrayPart);
-        }
+        // Register a single BlockPart sentinel so Horizon enables the BlockRenderVisibility
+        // table pass; the lock-free `xray_visibility` mixin classifies 100% of registry states.
+        let stone = r.block_key("minecraft:stone");
+        r.block_part(stone, XrayPart);
     }
 
     fn right_click_item(&self, host: HostSide, event: &mut RightClickItemEvent<'_>) -> Flow {
@@ -991,7 +1350,7 @@ impl Hooks for Mod {
         }
     }
 
-    fn movement_input(&self, _: &dyn ClientHost, event: &mut MovementInputEvent) {
+    fn movement_input(&self, host: &dyn ClientHost, event: &mut MovementInputEvent) {
         if freecam::active() {
             event.forward = 0.0;
             event.strafe = 0.0;
@@ -1004,10 +1363,19 @@ impl Hooks for Mod {
             event.sprint = false;
             if let Ok(mut guard) = state().lock() {
                 guard.boatfly_input = BoatFlyInput::default();
+                guard.scaffold_jumping = false;
             }
             return;
         }
-        if let Ok(mut guard) = state().lock() {
+
+        let manual_move = event.forward_key
+            || event.backward_key
+            || event.left_key
+            || event.right_key
+            || event.jump
+            || event.sneak;
+
+        let (afk_strafe, scaffold_cfg) = if let Ok(mut guard) = state().lock() {
             guard.boatfly_input = BoatFlyInput {
                 forward: event.forward_key,
                 backward: event.backward_key,
@@ -1016,7 +1384,81 @@ impl Hooks for Mod {
                 ascend: event.jump,
                 descend: event.sprint,
             };
+            guard.scaffold_jumping = event.jump;
+            if manual_move {
+                let interval = guard.cfg.autofish.afk_interval_secs;
+                guard.fish_afk.cancel_on_manual_input(interval);
+            }
+            (guard.fish_afk.current_strafe(), guard.cfg.scaffold)
+        } else {
+            (AfkStrafe::None, ScaffoldSettings::default())
+        };
+
+        if !manual_move && afk_strafe != AfkStrafe::None {
+            event.strafe = afk_strafe.strafe_value();
+            event.left_key = afk_strafe == AfkStrafe::Left;
+            event.right_key = afk_strafe == AfkStrafe::Right;
         }
+
+        if scaffold_cfg.enabled
+            && scaffold_cfg.safe_walk
+            && !event.sneak
+            && !event.jump
+            && let Some(player) = host.local_player()
+            && !player.is_spectator(host).unwrap_or(false)
+            && let Some(level) = player.level(host)
+            && let Some(feet) = player.entity().position(host)
+            && let Some([yaw, _]) = player.entity().rotation(host)
+        {
+            let world = ClientBlockWorld { host, level };
+            if should_safe_walk(&world, feet, yaw, event.forward, event.strafe) {
+                event.sneak = true;
+            }
+        }
+    }
+
+    fn tick_target_millis(&self, _: &dyn ClientHost, event: &mut TickTargetMillisEvent) {
+        let (in_world, timer_cfg) = state()
+            .lock()
+            .map(|g| (g.in_world, g.cfg.timer))
+            .unwrap_or_default();
+        event.millis = timer::target_millis(event.millis, timer_cfg, in_world);
+    }
+
+    fn entity_outline(&self, host: &dyn ClientHost, event: &mut EntityOutlineEvent<'_>) {
+        let (esp, is_seen) = state()
+            .lock()
+            .map(|g| (g.cfg.esp, g.seen_players.contains(&event.entity_id)))
+            .unwrap_or_default();
+        if !esp.enabled || !esp.show_outline {
+            return;
+        }
+        let local_player = host.local_player();
+        let is_local = local_player.is_some_and(|p| p.entity().id() == event.entity_id);
+        let is_player = is_local || event.kind == PLAYER_KIND_ID || is_seen;
+        if !is_player {
+            return;
+        }
+        if is_local && !esp.show_self {
+            return;
+        }
+        if !is_local
+            && let Some(origin) = local_player.and_then(|p| p.entity().position(host))
+            && let Some(target_pos) = host
+                .entity(event.entity_id)
+                .and_then(|e| e.position(host))
+            && !within_range(origin, target_pos, esp.range)
+        {
+            return;
+        }
+        let sneaking = if is_local {
+            local_player.and_then(|p| p.entity().is_shift_key_down(host)) == Some(true)
+        } else {
+            host.entity(event.entity_id)
+                .and_then(|e| e.is_shift_key_down(host))
+                == Some(true)
+        };
+        *event.outline = Some(esp.rgb_for_player(sneaking));
     }
 
     fn camera_pose(&self, _: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
@@ -1103,7 +1545,7 @@ impl Hooks for Mod {
         Flow::Continue
     }
 
-    // --- Custom Right Shift Config Panel Screen Hooks ---
+    // --- Custom Config Panel Screen Hooks ---
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         if host.mod_screen() != Some(ID) {
@@ -1115,11 +1557,19 @@ impl Hooks for Mod {
         };
         ensure_config_loaded(host, &mut guard);
         let cfg_snapshot = guard.cfg.clone();
-        let fc_active = freecam::active();
+        let kb_snapshot = guard.keybinds.clone();
+        let elytra_seed_status = guard.elytra_tracker.seed_status_label(cfg_snapshot.elytra);
+        let newchunks_counts = guard.newchunks_tracker.counts();
+        let ctx = PanelContext {
+            freecam_active: freecam::active(),
+            keybinds: &kb_snapshot,
+            elytra_seed_status,
+            newchunks_counts,
+        };
         let mut canvas = DrawContextCanvas(event.draw);
         guard
             .panel
-            .render(&mut canvas, event.screen.mouse, &cfg_snapshot, fc_active);
+            .render(&mut canvas, event.screen.mouse, &cfg_snapshot, ctx);
     }
 
     fn screen_mouse_button_pressed_pre(
@@ -1134,11 +1584,19 @@ impl Hooks for Mod {
             return Flow::Cancel;
         };
         ensure_config_loaded(host, &mut guard);
-        let fc_active = freecam::active();
         let mut cfg = guard.cfg.clone();
+        let kb_snapshot = guard.keybinds.clone();
+        let elytra_seed_status = guard.elytra_tracker.seed_status_label(cfg.elytra);
+        let newchunks_counts = guard.newchunks_tracker.counts();
+        let ctx = PanelContext {
+            freecam_active: freecam::active(),
+            keybinds: &kb_snapshot,
+            elytra_seed_status,
+            newchunks_counts,
+        };
         let action = guard
             .panel
-            .mouse_pressed(event.screen.mouse, event.button, &mut cfg, fc_active);
+            .mouse_pressed(event.screen.mouse, event.button, &mut cfg, ctx);
         guard.cfg = cfg;
         apply_panel_action(host, action, &mut guard);
         if action.consumed {
@@ -1159,11 +1617,17 @@ impl Hooks for Mod {
         let Ok(mut guard) = state().lock() else {
             return Flow::Cancel;
         };
-        let fc_active = freecam::active();
         let mut cfg = guard.cfg.clone();
-        let action = guard
-            .panel
-            .mouse_dragged(event.screen.mouse, &mut cfg, fc_active);
+        let kb_snapshot = guard.keybinds.clone();
+        let elytra_seed_status = guard.elytra_tracker.seed_status_label(cfg.elytra);
+        let newchunks_counts = guard.newchunks_tracker.counts();
+        let ctx = PanelContext {
+            freecam_active: freecam::active(),
+            keybinds: &kb_snapshot,
+            elytra_seed_status,
+            newchunks_counts,
+        };
+        let action = guard.panel.mouse_dragged(event.screen.mouse, &mut cfg, ctx);
         guard.cfg = cfg;
         apply_panel_action(host, action, &mut guard);
         Flow::Cancel
@@ -1193,9 +1657,19 @@ impl Hooks for Mod {
         }
         if let Ok(mut guard) = state().lock() {
             let cfg_snapshot = guard.cfg.clone();
-            let _ = guard
-                .panel
-                .mouse_scrolled(event.scroll[1], &cfg_snapshot, freecam::active());
+            let kb_snapshot = guard.keybinds.clone();
+            let elytra_seed_status = guard.elytra_tracker.seed_status_label(cfg_snapshot.elytra);
+            let newchunks_counts = guard.newchunks_tracker.counts();
+            let ctx = PanelContext {
+                freecam_active: freecam::active(),
+                keybinds: &kb_snapshot,
+                elytra_seed_status,
+                newchunks_counts,
+            };
+            let _ =
+                guard
+                    .panel
+                    .mouse_scrolled(event.screen.mouse, event.scroll[1], &cfg_snapshot, ctx);
         }
         Flow::Cancel
     }
@@ -1208,10 +1682,11 @@ impl Hooks for Mod {
         if host.mod_screen() != Some(ID) {
             return Flow::Continue;
         }
-        if !event.repeat && event.key == RIGHT_SHIFT_KEY {
-            if let Ok(mut guard) = state().lock() {
-                guard.close_panel_requested = true;
-            }
+        if !event.repeat
+            && let Ok(mut guard) = state().lock()
+            && guard.keybinds.matches_menu_key(&event.key)
+        {
+            guard.close_panel_requested = true;
             return Flow::Cancel;
         }
         Flow::Continue
@@ -1226,7 +1701,7 @@ impl Hooks for Mod {
         }
     }
 
-    // --- Render Hooks (NoFog, Player ESP, Elytra Finder ESP & HUD) ---
+    // --- Render Hooks (NoFog, Player ESP, Elytra Finder ESP & HUD, NewChunks) ---
 
     fn render_fog(&self, _: &dyn ClientHost, event: &mut RenderFogEvent<'_>) {
         let nofog = state()
@@ -1271,22 +1746,49 @@ impl Hooks for Mod {
             return;
         }
         let cam_pos = event.view.camera;
-        let (esp, seen_players, elytra_cfg, elytra_targets) = match state().lock() {
-            Ok(g) => {
-                let targets = if g.cfg.elytra.enabled {
-                    g.elytra_tracker.visible_targets(g.cfg.elytra, cam_pos, 6)
-                } else {
-                    Vec::new()
-                };
-                (g.cfg.esp, g.seen_players.clone(), g.cfg.elytra, targets)
-            }
-            Err(_) => (
-                EspSettings::default(),
-                HashSet::new(),
-                ElytraSettings::default(),
-                Vec::new(),
-            ),
-        };
+        let player_y = host
+            .local_player()
+            .and_then(|p| p.entity().position(host))
+            .map(|p| p[1])
+            .unwrap_or(cam_pos[1]);
+
+        let (esp, seen_players, elytra_cfg, elytra_targets, nc_cfg, nc_targets) =
+            match state().lock() {
+                Ok(g) => {
+                    let e_targets = if g.cfg.elytra.enabled {
+                        g.elytra_tracker.visible_targets(
+                            g.cfg.elytra,
+                            cam_pos,
+                            ELYTRA_WORLD_MAX_PREDICTED,
+                        )
+                    } else {
+                        Vec::new()
+                    };
+                    let n_targets = if g.cfg.newchunks.enabled {
+                        g.newchunks_tracker
+                            .visible_chunks(g.cfg.newchunks, cam_pos)
+                    } else {
+                        Vec::new()
+                    };
+                    (
+                        g.cfg.esp,
+                        g.seen_players.clone(),
+                        g.cfg.elytra,
+                        e_targets,
+                        g.cfg.newchunks,
+                        n_targets,
+                    )
+                }
+                Err(_) => (
+                    EspSettings::default(),
+                    HashSet::new(),
+                    ElytraSettings::default(),
+                    Vec::new(),
+                    NewChunksSettings::default(),
+                    Vec::new(),
+                ),
+            };
+        draw_newchunks(event, nc_cfg, player_y, &nc_targets);
         draw_player_esp(host, event, esp, &seen_players);
         draw_elytra_esp(host, event, elytra_cfg, &elytra_targets);
     }
@@ -1343,19 +1845,26 @@ impl Hooks for Mod {
             };
             ensure_config_loaded(&*host, &mut guard);
             guard.panel.tick();
+            if guard.keybind_sync_cooldown == 0 {
+                guard.keybind_sync_cooldown = KEYBIND_SYNC_INTERVAL_TICKS;
+                KEYBIND_SYNC_DUE.store(true, Ordering::Release);
+            } else {
+                guard.keybind_sync_cooldown -= 1;
+            }
             let close = std::mem::take(&mut guard.close_panel_requested);
             let fc = std::mem::take(&mut guard.toggle_freecam_requested);
             (close, fc, guard.cfg.clone())
         };
 
-        // Handle Right Shift panel open/close
+        // Handle Config Panel open/close
         while host.consume_click(ID, KEY_MENU) {
             if host.mod_screen() == Some(ID) {
                 close_req = true;
-            } else if host.mod_screen_open(ID)
-                && let Ok(mut guard) = state().lock()
-            {
-                guard.panel.on_open();
+            } else if host.mod_screen_open(ID) {
+                KEYBIND_SYNC_DUE.store(true, Ordering::Release);
+                if let Ok(mut guard) = state().lock() {
+                    guard.panel.on_open();
+                }
             }
         }
         if close_req {
@@ -1486,6 +1995,23 @@ impl Hooks for Mod {
             );
         }
 
+        while host.consume_click(ID, KEY_NEWCHUNKS) {
+            cfg.newchunks.enabled = !cfg.newchunks.enabled;
+            cfg_dirty = true;
+            if cfg.newchunks.enabled {
+                NEWCHUNKS_SCAN_DUE.store(true, Ordering::Release);
+            }
+            notify(
+                host,
+                chat_feedback,
+                if cfg.newchunks.enabled {
+                    "[Suite] NewChunks: ON"
+                } else {
+                    "[Suite] NewChunks: OFF"
+                },
+            );
+        }
+
         while host.consume_click(ID, KEY_BOATFLY) {
             cfg.boatfly.enabled = !cfg.boatfly.enabled;
             cfg_dirty = true;
@@ -1500,7 +2026,32 @@ impl Hooks for Mod {
             );
         }
 
-        // 2. Persist hotkey changes, refresh X-Ray chunk visibility, & drive Elytra scan cadence
+        while host.consume_click(ID, KEY_TIMER) {
+            cfg.timer.enabled = !cfg.timer.enabled;
+            cfg_dirty = true;
+            let msg = if cfg.timer.enabled {
+                format!("[Suite] Timer: ON ({:.2}x)", cfg.timer.speed)
+            } else {
+                "[Suite] Timer: OFF".to_owned()
+            };
+            notify(host, chat_feedback, &msg);
+        }
+
+        while host.consume_click(ID, KEY_SCAFFOLD) {
+            cfg.scaffold.enabled = !cfg.scaffold.enabled;
+            cfg_dirty = true;
+            notify(
+                host,
+                chat_feedback,
+                if cfg.scaffold.enabled {
+                    "[Suite] Scaffold: ON"
+                } else {
+                    "[Suite] Scaffold: OFF"
+                },
+            );
+        }
+
+        // 2. Persist hotkey changes, refresh X-Ray visibility, & drive Elytra + NewChunks scans
         if cfg_dirty {
             sync_atomics(&cfg);
             save_config_to_disk(&*host, &cfg);
@@ -1539,6 +2090,19 @@ impl Hooks for Mod {
                 } else {
                     guard.elytra_scan_cooldown = 0;
                     ELYTRA_SCAN_DUE.store(false, Ordering::Relaxed);
+                }
+
+                // Schedule NewChunks initial-chunk palette scans every 5 ticks while enabled.
+                if in_world && guard.cfg.newchunks.enabled {
+                    if guard.newchunks_scan_cooldown == 0 {
+                        guard.newchunks_scan_cooldown = NEWCHUNKS_SCAN_INTERVAL_TICKS;
+                        NEWCHUNKS_SCAN_DUE.store(true, Ordering::Release);
+                    } else {
+                        guard.newchunks_scan_cooldown -= 1;
+                    }
+                } else {
+                    guard.newchunks_scan_cooldown = 0;
+                    NEWCHUNKS_SCAN_DUE.store(false, Ordering::Relaxed);
                 }
 
                 let alerts = guard.elytra_tracker.take_alerts();
@@ -1584,6 +2148,13 @@ impl Hooks for Mod {
             }
         }
 
+        // 3b. Drive Scaffold tick
+        let (scaffold_cfg, scaffold_jumping) = state()
+            .lock()
+            .map(|g| (g.cfg.scaffold, g.scaffold_jumping))
+            .unwrap_or((ScaffoldSettings::default(), false));
+        tick_scaffold(host, scaffold_cfg, scaffold_jumping);
+
         // 4. Drive AutoFish tick
         if host.is_paused() {
             return;
@@ -1592,6 +2163,8 @@ impl Hooks for Mod {
         let Some(player) = ro.local_player() else {
             if let Ok(mut guard) = state().lock() {
                 guard.fish.reset();
+                let interval = guard.cfg.autofish.afk_interval_secs;
+                guard.fish_afk.reset(interval);
                 guard.sounds.clear();
             }
             return;
@@ -1599,6 +2172,8 @@ impl Hooks for Mod {
         if player.is_spectator(ro).unwrap_or(false) {
             if let Ok(mut guard) = state().lock() {
                 guard.fish.reset();
+                let interval = guard.cfg.autofish.afk_interval_secs;
+                guard.fish_afk.reset(interval);
                 guard.sounds.clear();
             }
             return;
@@ -1617,7 +2192,7 @@ impl Hooks for Mod {
             let sounds = std::mem::take(&mut guard.sounds);
             let mut fish_settings = guard.cfg.autofish;
             fish_settings.chat_feedback = guard.cfg.chat_feedback;
-            guard.fish.tick(
+            let act = guard.fish.tick(
                 fish_settings,
                 FishTickInput {
                     playing,
@@ -1626,7 +2201,13 @@ impl Hooks for Mod {
                     bobbers: &bobbers,
                     sounds: &sounds,
                 },
-            )
+            );
+            let afk_active = playing
+                && !freecam::active()
+                && rod.is_some()
+                && guard.fish.is_active_fishing();
+            let _ = guard.fish_afk.tick(afk_active, fish_settings);
+            act
         } else {
             FishAction::None
         };

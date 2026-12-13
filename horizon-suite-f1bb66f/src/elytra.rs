@@ -1,13 +1,13 @@
 //! Elytra Dungeon Finder — discovers End Ships (Elytra item frames, Dragon Heads, Brewing Stands)
 //! and End Cities across loaded chunks on both singleplayer and multiplayer servers, plus optional
-//! vanilla seed-based End City grid prediction beyond render distance.
+//! vanilla seed-based End City grid prediction far beyond render distance.
 
 use std::collections::{HashMap, HashSet};
 
-pub const ELYTRA_MIN_RANGE: f64 = 64.0;
-pub const ELYTRA_MAX_RANGE: f64 = 2048.0;
-pub const ELYTRA_RANGE_STEP: f64 = 64.0;
-pub const ELYTRA_DEFAULT_RANGE: f64 = 512.0;
+pub const ELYTRA_MIN_RANGE: f64 = 128.0;
+pub const ELYTRA_MAX_RANGE: f64 = 5000.0;
+pub const ELYTRA_RANGE_STEP: f64 = 128.0;
+pub const ELYTRA_DEFAULT_RANGE: f64 = 2048.0;
 
 pub const ELYTRA_MIN_LINE_WIDTH: f64 = 1.0;
 pub const ELYTRA_MAX_LINE_WIDTH: f64 = 6.0;
@@ -43,8 +43,8 @@ const SHIP_MERGE_DIST_SQ: f64 = 48.0 * 48.0;
 const CITY_MERGE_DIST_SQ: f64 = 96.0 * 96.0;
 const PREDICTED_DISCOVERED_SUPPRESS_SQ: f64 = 144.0 * 144.0;
 
-/// Minimum purpur blocks in a single chunk to identify an End City structure.
-const MIN_PURPUR_PER_CITY_CHUNK: u32 = 4;
+/// Minimum purpur blocks in a single chunk to identify an End City structure (sensitive to edge chunks).
+const MIN_PURPUR_PER_CITY_CHUNK: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ElytraSettings {
@@ -66,7 +66,7 @@ pub struct ElytraSettings {
     pub elytra_color: u32,
     pub ship_color: u32,
     pub city_color: u32,
-    /// Optional explicit world seed for multiplayer servers (singleplayer auto-reads `level.seed`).
+    /// Optional explicit world seed for multiplayer servers (singleplayer auto-reads terrain/level seed).
     pub custom_seed: Option<i64>,
 }
 
@@ -161,6 +161,27 @@ pub fn parse_seed_str(raw: &str) -> Option<i64> {
         hash = hash.wrapping_mul(31).wrapping_add(i32::from(unit));
     }
     Some(i64::from(hash))
+}
+
+/// Projects a distant 3D point onto a sphere of radius `max_dist` around `origin`
+/// so markers beyond the GPU far clip plane remain visible along the exact true ray.
+pub fn project_within_far(origin: [f64; 3], target: [f64; 3], max_dist: f64) -> ([f64; 3], bool) {
+    let dx = target[0] - origin[0];
+    let dy = target[1] - origin[1];
+    let dz = target[2] - origin[2];
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+    if dist <= max_dist || dist <= 1e-6 {
+        return (target, false);
+    }
+    let scale = max_dist / dist;
+    (
+        [
+            origin[0] + dx * scale,
+            origin[1] + dy * scale,
+            origin[2] + dz * scale,
+        ],
+        true,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -283,6 +304,20 @@ impl ElytraTracker {
         settings.custom_seed.or(self.auto_seed)
     }
 
+    pub fn set_auto_seed(&mut self, seed: i64) {
+        self.auto_seed = Some(seed);
+    }
+
+    pub fn seed_status_label(&self, settings: ElytraSettings) -> &'static str {
+        if settings.custom_seed.is_some() {
+            "Custom (Config)"
+        } else if self.auto_seed.is_some() {
+            "Auto (Singleplayer)"
+        } else {
+            "None (Loaded Chunks Only)"
+        }
+    }
+
     pub fn chunk_stamps(&self) -> HashMap<(i32, i32), usize> {
         self.scanned_chunks.clone()
     }
@@ -311,7 +346,9 @@ impl ElytraTracker {
             self.clear_found();
             self.dimension = batch.dimension;
         }
-        self.auto_seed = batch.auto_seed;
+        if batch.auto_seed.is_some() {
+            self.auto_seed = batch.auto_seed;
+        }
 
         if !self.active_for_dimension(settings) {
             return;
@@ -321,9 +358,12 @@ impl ElytraTracker {
         for obs in batch.chunks {
             self.scanned_chunks.insert(obs.chunk, obs.stamp);
             let is_city_chunk = obs.purpur_count >= MIN_PURPUR_PER_CITY_CHUNK
-                || (obs.purpur_count >= 2 && obs.accent_count >= 2);
+                || (obs.purpur_count >= 1 && obs.accent_count >= 1);
 
-            if obs.dragon_heads.is_empty() && !(is_city_chunk && !obs.brewing_stands.is_empty()) && !is_city_chunk {
+            if obs.dragon_heads.is_empty()
+                && !(is_city_chunk && !obs.brewing_stands.is_empty())
+                && !is_city_chunk
+            {
                 if obs.is_empty() {
                     self.empty_chunks.insert(obs.chunk);
                 }
@@ -376,7 +416,6 @@ impl ElytraTracker {
         let p = [f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])];
         let b = block_box(pos, 0.5);
 
-        // Already recorded at essentially the same position?
         if self
             .sites
             .iter()
@@ -385,7 +424,6 @@ impl ElytraTracker {
             return;
         }
 
-        // Upgrade an existing EndShip or EndCity site nearby so the player gets one clean pinpoint marker.
         if let Some(site) = self
             .sites
             .iter_mut()
@@ -425,7 +463,6 @@ impl ElytraTracker {
     fn record_ship(&mut self, pos: [i32; 3], bounds: [[f64; 3]; 2]) {
         let p = [f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])];
 
-        // Already covered by an Elytra or EndShip nearby?
         if self.sites.iter().any(|s| {
             matches!(s.kind, SiteKind::Elytra | SiteKind::EndShip)
                 && dist_sq_pos(s.pos, p) <= SHIP_MERGE_DIST_SQ
@@ -433,7 +470,6 @@ impl ElytraTracker {
             return;
         }
 
-        // Upgrade a nearby EndCity marker to EndShip at the ship's exact coordinates.
         if let Some(site) = self
             .sites
             .iter_mut()
@@ -470,7 +506,6 @@ impl ElytraTracker {
     fn record_city(&mut self, center: [i32; 3], bounds: [[f64; 3]; 2]) {
         let p = [f64::from(center[0]), f64::from(center[1]), f64::from(center[2])];
 
-        // If an Elytra or EndShip is already known for this city, don't clutter with a separate City marker.
         if self.sites.iter().any(|s| {
             matches!(s.kind, SiteKind::Elytra | SiteKind::EndShip)
                 && dist_sq_pos(s.pos, p) <= CITY_MERGE_DIST_SQ
@@ -478,7 +513,6 @@ impl ElytraTracker {
             return;
         }
 
-        // Merge with an existing EndCity cluster, expanding its bounding box.
         if let Some(site) = self
             .sites
             .iter_mut()
@@ -546,19 +580,19 @@ impl ElytraTracker {
             && self.dimension == END_DIMENSION_ID
             && let Some(seed) = self.effective_seed(settings)
         {
-            let candidates = predict_end_cities(seed, origin, 5);
+            let range = ElytraSettings::clamp_range(settings.range);
+            let region_radius = ((range / 320.0).ceil() as i32 + 2).clamp(5, 18);
+            let candidates = predict_end_cities(seed, origin, region_radius);
             let mut added = 0;
             for (cx, cz) in candidates {
                 if added >= max_predicted {
                     break;
                 }
-                // Skip if this chunk was already loaded and confirmed empty (no terrain >= Y=60).
                 if self.empty_chunks.contains(&(cx, cz)) {
                     continue;
                 }
                 let pos = [cx * 16 + 7, 70, cz * 16 + 7];
                 let p = [f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])];
-                // Skip if already discovered live nearby.
                 if self
                     .sites
                     .iter()
@@ -567,6 +601,9 @@ impl ElytraTracker {
                     continue;
                 }
                 let (dh, d3) = distances(origin, pos);
+                if dh > range {
+                    break;
+                }
                 out.push(RenderTarget {
                     kind: SiteKind::Predicted,
                     pos,
@@ -679,7 +716,7 @@ pub fn predict_end_cities(seed: i64, origin: [f64; 3], region_radius: i32) -> Ve
 
 /// World compass direction from `(dx, dz)` where `-Z` is North and `+X` is East.
 pub fn cardinal_dir(dx: f64, dz: f64) -> &'static str {
-    let angle = dx.atan2(-dz).to_degrees(); // 0 = N, 90 = E, 180/-180 = S, -90 = W
+    let angle = dx.atan2(-dz).to_degrees();
     let norm = (angle + 360.0) % 360.0;
     match ((norm + 22.5) / 45.0).floor() as i32 % 8 {
         0 => "N",
@@ -782,7 +819,6 @@ mod tests {
         settings.enabled = true;
         settings.show_predicted = false;
 
-        // 1. Purpur chunk loads -> EndCity
         tracker.apply_scan(
             ScanBatch {
                 dimension: END_DIMENSION_ID.to_owned(),
@@ -804,7 +840,6 @@ mod tests {
         assert_eq!(tracker.counts(), (0, 0, 1));
         assert_eq!(tracker.take_alerts().len(), 1);
 
-        // 2. Adjacent ship chunk loads with Dragon Head -> upgrades city marker to EndShip
         tracker.apply_scan(
             ScanBatch {
                 dimension: END_DIMENSION_ID.to_owned(),
@@ -828,7 +863,6 @@ mod tests {
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].kind, SiteKind::EndShip);
 
-        // 3. Player flies closer and Elytra item frame loads -> upgrades EndShip to Elytra
         tracker.apply_scan(
             ScanBatch {
                 dimension: END_DIMENSION_ID.to_owned(),
@@ -844,7 +878,6 @@ mod tests {
         assert_eq!(alerts[0].kind, SiteKind::Elytra);
         assert_eq!(alerts[0].pos, [1299, 100, -632]);
 
-        // Re-scanning the same Elytra frame does not emit duplicate alerts.
         tracker.apply_scan(
             ScanBatch {
                 dimension: END_DIMENSION_ID.to_owned(),
@@ -863,8 +896,6 @@ mod tests {
         let (cx, cz) = end_city_chunk_in_region(seed, 4, -3);
         assert!((80..89).contains(&cx));
         assert!((-60..-51).contains(&cz));
-
-        // Deterministic across calls
         assert_eq!(end_city_chunk_in_region(seed, 4, -3), (cx, cz));
 
         let origin = [1400.0, 80.0, -900.0];
@@ -876,7 +907,6 @@ mod tests {
             assert!(bx * bx + bz * bz >= END_OUTER_ISLAND_MIN_DIST_SQ);
         }
 
-        // Empty chunk suppression works in tracker
         let mut tracker = ElytraTracker::default();
         let mut settings = ElytraSettings::default();
         settings.enabled = true;
@@ -913,20 +943,55 @@ mod tests {
     }
 
     #[test]
+    fn long_range_prediction_finds_outer_cities_from_main_end_island() {
+        let mut tracker = ElytraTracker::default();
+        let mut settings = ElytraSettings::default();
+        settings.enabled = true;
+        settings.show_predicted = true;
+
+        tracker.apply_scan(
+            ScanBatch {
+                dimension: END_DIMENSION_ID.to_owned(),
+                auto_seed: Some(424242),
+                elytra_frames: Vec::new(),
+                chunks: Vec::new(),
+            },
+            settings,
+        );
+        assert_eq!(tracker.seed_status_label(settings), "Auto (Singleplayer)");
+
+        // Even standing at (0, 64, 0) on the main End island, default 2048m range sees outer cities!
+        let visible = tracker.visible_targets(settings, [0.0, 64.0, 0.0], 12);
+        assert!(!visible.is_empty());
+        assert!(visible.iter().all(|t| t.dist_horiz >= 1000.0 && t.dist_horiz <= settings.range));
+    }
+
+    #[test]
+    fn far_plane_projection_clamps_distant_targets_along_exact_ray() {
+        let origin = [0.0, 70.0, 0.0];
+        let near = [100.0, 70.0, 0.0];
+        assert_eq!(project_within_far(origin, near, 300.0), (near, false));
+
+        let far = [2000.0, 70.0, 0.0];
+        let (proj, clamped) = project_within_far(origin, far, 300.0);
+        assert!(clamped);
+        assert!((proj[0] - 300.0).abs() < 1e-6);
+        assert!((proj[1] - 70.0).abs() < 1e-6);
+        assert!(proj[2].abs() < 1e-6);
+    }
+
+    #[test]
     fn bearing_and_cardinal_directions_follow_minecraft_yaw_convention() {
         assert_eq!(cardinal_dir(0.0, -100.0), "N");
         assert_eq!(cardinal_dir(100.0, 0.0), "E");
         assert_eq!(cardinal_dir(0.0, 100.0), "S");
         assert_eq!(cardinal_dir(-100.0, 0.0), "W");
 
-        // Facing South (yaw = 0, looking +Z):
         assert_eq!(relative_bearing(0.0, 0.0, 50.0).0, "^");
         assert_eq!(relative_bearing(0.0, 0.0, -50.0).0, "v");
-        // Turning right from South looks West (-X) -> R 90d
         let (arrow_r, label_r) = relative_bearing(0.0, -50.0, 0.0);
         assert_eq!(arrow_r, ">");
         assert_eq!(label_r, "R 90d");
-        // Turning left from South looks East (+X) -> L 90d
         let (arrow_l, label_l) = relative_bearing(0.0, 50.0, 0.0);
         assert_eq!(arrow_l, "<");
         assert_eq!(label_l, "L 90d");
@@ -937,7 +1002,6 @@ mod tests {
         assert_eq!(parse_seed_str(""), None);
         assert_eq!(parse_seed_str("\"\""), None);
         assert_eq!(parse_seed_str("-4201234567890"), Some(-4201234567890));
-        // Java "hello".hashCode() == 99162322
         assert_eq!(parse_seed_str("hello"), Some(99_162_322));
     }
 }

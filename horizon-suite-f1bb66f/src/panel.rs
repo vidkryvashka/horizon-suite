@@ -1,10 +1,10 @@
-//! In-game Horizon Suite configuration panel (opened via Right Shift).
+//! In-game Horizon Suite configuration panel (opened via the configured menu key, default Right Shift).
 //! Pure layout, hit-testing, interaction, and rendering via [`PanelCanvas`] so it can be
 //! thoroughly unit-tested without game state.
 
 use crate::autofish::{
-    MAX_DURABILITY_LIMIT, MAX_RECAST_DELAY, MAX_REEL_DELAY, MIN_DURABILITY_LIMIT, MIN_RECAST_DELAY,
-    MIN_REEL_DELAY,
+    AFK_INTERVAL_STEP_SECS, MAX_AFK_INTERVAL_SECS, MAX_DURABILITY_LIMIT, MAX_RECAST_DELAY,
+    MAX_REEL_DELAY, MIN_AFK_INTERVAL_SECS, MIN_DURABILITY_LIMIT, MIN_RECAST_DELAY, MIN_REEL_DELAY,
 };
 use crate::boatfly::{
     BOATFLY_GLIDE_STEP, BOATFLY_H_SPEED_STEP, BOATFLY_MAX_GLIDE, BOATFLY_MAX_H_SPEED,
@@ -17,13 +17,22 @@ use crate::elytra::{
     ELYTRA_MIN_RANGE, ELYTRA_RANGE_STEP,
 };
 use crate::freecam;
+use crate::keybinds::SuiteKeybinds;
+use crate::newchunks::{
+    NEWCHUNKS_FILL_ALPHA_STEP, NEWCHUNKS_LINE_WIDTH_STEP, NEWCHUNKS_MAX_FILL_ALPHA,
+    NEWCHUNKS_MAX_LINE_WIDTH, NEWCHUNKS_MAX_RANGE, NEWCHUNKS_MAX_Y, NEWCHUNKS_MIN_FILL_ALPHA,
+    NEWCHUNKS_MIN_LINE_WIDTH, NEWCHUNKS_MIN_RANGE, NEWCHUNKS_MIN_Y, NEWCHUNKS_RANGE_STEP,
+    NEWCHUNKS_Y_STEP,
+};
 use crate::render::{
     ESP_FILL_ALPHA_STEP, ESP_LINE_WIDTH_STEP, ESP_MAX_FILL_ALPHA, ESP_MAX_LINE_WIDTH,
     ESP_MAX_RANGE, ESP_MIN_FILL_ALPHA, ESP_MIN_LINE_WIDTH, ESP_MIN_RANGE, ESP_RANGE_STEP,
     GAMMA_MAX, GAMMA_MIN, GAMMA_STEP,
 };
+use crate::scaffold::{SCAFFOLD_MAX_DELAY, SCAFFOLD_MIN_DELAY};
+use crate::timer::{TIMER_MAX_SPEED, TIMER_MIN_SPEED, TIMER_SPEED_STEP};
 
-pub const SUITE_VERSION: &str = "1.3.0";
+pub const SUITE_VERSION: &str = "1.5.0";
 
 // Palette (ARGB)
 const BACKDROP_DIM: u32 = 0x6400_0000;
@@ -37,6 +46,9 @@ const DIVIDER: u32 = 0xFF20_2A3B;
 
 const ACCENT: u32 = 0xFF38_BDF8;
 const ACCENT_SOFT: u32 = 0x3338_BDF8;
+const SECTION_RENDER: u32 = 0xFF38_BDF8;
+const SECTION_MOVEMENT: u32 = 0xFF22_C55E;
+const SECTION_INTERACTION: u32 = 0xFFF5_9E0B;
 const TAB_HOVER: u32 = 0x2294_A3B8;
 const ROW_BG: u32 = 0xFF15_1C28;
 const ROW_HOVER: u32 = 0xFF1B_2434;
@@ -56,9 +68,11 @@ const SCROLL_THUMB: u32 = 0xBB47_5569;
 
 const HEADER_H: f32 = 28.0;
 const FOOTER_H: f32 = 20.0;
-const SIDEBAR_W: f32 = 118.0;
+const SIDEBAR_W: f32 = 136.0;
+const SIDEBAR_PAD_TOP: f32 = 5.0;
+const SIDEBAR_HEADER_H: f32 = 14.0;
 const CONTENT_PAD: f32 = 10.0;
-const TAB_H: f32 = 20.0;
+const TAB_H: f32 = 19.0;
 const TAB_GAP: f32 = 2.0;
 const ROW_GAP: f32 = 5.0;
 const TOGGLE_ROW_H: f32 = 24.0;
@@ -89,91 +103,186 @@ pub trait PanelCanvas {
     fn pop_clip(&mut self);
 }
 
+/// Live runtime state read by the panel for rendering labels, badges, and status info.
+#[derive(Clone, Copy, Debug)]
+pub struct PanelContext<'a> {
+    pub freecam_active: bool,
+    pub keybinds: &'a SuiteKeybinds,
+    pub elytra_seed_status: &'static str,
+    pub newchunks_counts: (usize, usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabCategory {
+    General,
+    Render,
+    Movement,
+    Interaction,
+}
+
+impl TabCategory {
+    pub fn label(self) -> &'static str {
+        match self {
+            TabCategory::General => "GENERAL",
+            TabCategory::Render => "RENDER",
+            TabCategory::Movement => "MOVEMENT",
+            TabCategory::Interaction => "INTERACTION",
+        }
+    }
+
+    fn accent(self) -> u32 {
+        match self {
+            TabCategory::General => ACCENT,
+            TabCategory::Render => SECTION_RENDER,
+            TabCategory::Movement => SECTION_MOVEMENT,
+            TabCategory::Interaction => SECTION_INTERACTION,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     General,
-    Freecam,
-    AutoFish,
+    // Render modules
     XRay,
-    Bridging,
     Gamma,
     NoFog,
     Esp,
     Elytra,
+    NewChunks,
+    // Movement modules
+    Timer,
+    Scaffold,
     BoatFly,
+    Freecam,
+    // Interaction modules
+    AutoFish,
+    Bridging,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SidebarItem {
+    Header(TabCategory),
+    Tab(Tab),
+}
+
+const SIDEBAR_ITEMS: [SidebarItem; 16] = [
+    SidebarItem::Tab(Tab::General),
+    SidebarItem::Header(TabCategory::Render),
+    SidebarItem::Tab(Tab::XRay),
+    SidebarItem::Tab(Tab::Gamma),
+    SidebarItem::Tab(Tab::NoFog),
+    SidebarItem::Tab(Tab::Esp),
+    SidebarItem::Tab(Tab::Elytra),
+    SidebarItem::Tab(Tab::NewChunks),
+    SidebarItem::Header(TabCategory::Movement),
+    SidebarItem::Tab(Tab::Timer),
+    SidebarItem::Tab(Tab::Scaffold),
+    SidebarItem::Tab(Tab::BoatFly),
+    SidebarItem::Tab(Tab::Freecam),
+    SidebarItem::Header(TabCategory::Interaction),
+    SidebarItem::Tab(Tab::AutoFish),
+    SidebarItem::Tab(Tab::Bridging),
+];
+
 impl Tab {
-    pub const ALL: [Tab; 10] = [
+    #[cfg(test)]
+    pub const ALL: [Tab; 13] = [
         Tab::General,
-        Tab::Freecam,
-        Tab::AutoFish,
         Tab::XRay,
-        Tab::Bridging,
         Tab::Gamma,
         Tab::NoFog,
         Tab::Esp,
         Tab::Elytra,
+        Tab::NewChunks,
+        Tab::Timer,
+        Tab::Scaffold,
         Tab::BoatFly,
+        Tab::Freecam,
+        Tab::AutoFish,
+        Tab::Bridging,
     ];
+
+    pub fn category(self) -> TabCategory {
+        match self {
+            Tab::General => TabCategory::General,
+            Tab::XRay | Tab::Gamma | Tab::NoFog | Tab::Esp | Tab::Elytra | Tab::NewChunks => {
+                TabCategory::Render
+            }
+            Tab::Timer | Tab::Scaffold | Tab::BoatFly | Tab::Freecam => TabCategory::Movement,
+            Tab::AutoFish | Tab::Bridging => TabCategory::Interaction,
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
             Tab::General => "General",
-            Tab::Freecam => "Freecam",
-            Tab::AutoFish => "AutoFish",
             Tab::XRay => "X-Ray",
-            Tab::Bridging => "Bridging",
             Tab::Gamma => "Gamma",
             Tab::NoFog => "NoFog",
             Tab::Esp => "Player ESP",
             Tab::Elytra => "Elytra Finder",
+            Tab::NewChunks => "NewChunks",
+            Tab::Timer => "Timer",
+            Tab::Scaffold => "Scaffold",
             Tab::BoatFly => "Boat Fly",
+            Tab::Freecam => "Freecam",
+            Tab::AutoFish => "AutoFish",
+            Tab::Bridging => "Bridging",
         }
     }
 
-    pub fn hotkey(self) -> Option<&'static str> {
+    pub fn hotkey_badge(self, kb: &SuiteKeybinds) -> Option<String> {
         match self {
             Tab::General => None,
-            Tab::Freecam => Some("U"),
-            Tab::AutoFish => Some("K"),
-            Tab::XRay => Some("X"),
-            Tab::Bridging => Some("B"),
-            Tab::Gamma => Some("G"),
-            Tab::NoFog => Some("N"),
-            Tab::Esp => Some("J"),
-            Tab::Elytra => Some("Y"),
-            Tab::BoatFly => Some("V"),
+            Tab::XRay => Some(kb.xray.badge()),
+            Tab::Gamma => Some(kb.gamma.badge()),
+            Tab::NoFog => Some(kb.nofog.badge()),
+            Tab::Esp => Some(kb.esp.badge()),
+            Tab::Elytra => Some(kb.elytra.badge()),
+            Tab::NewChunks => Some(kb.newchunks.badge()),
+            Tab::Timer => Some(kb.timer.badge()),
+            Tab::Scaffold => Some(kb.scaffold.badge()),
+            Tab::BoatFly => Some(kb.boatfly.badge()),
+            Tab::Freecam => Some(kb.freecam.badge()),
+            Tab::AutoFish => Some(kb.autofish.badge()),
+            Tab::Bridging => Some(kb.bridging.badge()),
         }
     }
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Tab::General => "Suite preferences, hotkeys, and file persistence",
-            Tab::Freecam => "Detached flying camera with mouse-wheel speed",
-            Tab::AutoFish => "Splash & bobber-motion bite detection and auto-recast",
-            Tab::XRay => "Chunk-mesher ore & block category filters",
-            Tab::Bridging => "Client-side reach-around edge block placement",
+            Tab::General => "Suite preferences, live keybinds, and file persistence",
+            Tab::XRay => "Fast chunk-mesher ore & block filters (LOD-free)",
             Tab::Gamma => "Fullbright & brightness boost (works on all servers)",
             Tab::NoFog => "Independent fog removal by environment type",
-            Tab::Esp => "3D player bounding boxes, fills, tracers, and name tags",
-            Tab::Elytra => "End Ship / Elytra / End City scanner, beacons, HUD & seed predictor",
+            Tab::Esp => "Glowing player outlines, self view, optional boxes & tracers",
+            Tab::Elytra => "Long-range End Ship / Elytra / End City scanner, beacons & seed radar",
+            Tab::NewChunks => "Highlight newly generated vs previously visited chunks",
+            Tab::Timer => "Adjust client game tick speed multiplier (0.10x - 5.00x)",
+            Tab::Scaffold => "Auto-place solid blocks beneath your feet while moving or towering",
             Tab::BoatFly => "3D flight while riding a boat (WASD, Space up, Ctrl down)",
+            Tab::Freecam => "Detached flying camera with mouse-wheel speed",
+            Tab::AutoFish => "Bite detection, auto-recast, rod protection & Anti-AFK",
+            Tab::Bridging => "Client-side reach-around edge block placement",
         }
     }
 
     pub fn enabled_indicator(self, cfg: &SuiteConfig, freecam_active: bool) -> Option<bool> {
         match self {
             Tab::General => None,
-            Tab::Freecam => Some(freecam_active),
-            Tab::AutoFish => Some(cfg.autofish.enabled),
             Tab::XRay => Some(cfg.xray.enabled),
-            Tab::Bridging => Some(cfg.bridging_enabled),
             Tab::Gamma => Some(cfg.gamma.enabled),
             Tab::NoFog => Some(cfg.nofog.enabled),
             Tab::Esp => Some(cfg.esp.enabled),
             Tab::Elytra => Some(cfg.elytra.enabled),
+            Tab::NewChunks => Some(cfg.newchunks.enabled),
+            Tab::Timer => Some(cfg.timer.enabled),
+            Tab::Scaffold => Some(cfg.scaffold.enabled),
             Tab::BoatFly => Some(cfg.boatfly.enabled),
+            Tab::Freecam => Some(freecam_active),
+            Tab::AutoFish => Some(cfg.autofish.enabled),
+            Tab::Bridging => Some(cfg.bridging_enabled),
         }
     }
 }
@@ -182,19 +291,7 @@ impl Tab {
 pub enum ControlId {
     // General
     ChatFeedback,
-    // Freecam
-    FreecamActive,
-    FreecamNoclip,
-    FreecamSpeed,
-    // AutoFish
-    AutoFishEnabled,
-    AutoFishRecast,
-    AutoFishDetectMotion,
-    AutoFishProtectRod,
-    AutoFishReelDelay,
-    AutoFishRecastDelay,
-    AutoFishMinDurability,
-    // X-Ray (no gamma/fullbright!)
+    // Render: X-Ray (no gamma/fullbright!)
     XRayEnabled,
     XRayValuableOres,
     XRayCommonOres,
@@ -204,20 +301,19 @@ pub enum ControlId {
     XRayFluids,
     XRayRedstone,
     XRayStructures,
-    // Bridging
-    BridgingEnabled,
-    // Gamma
+    // Render: Gamma
     GammaEnabled,
     GammaFullbright,
     GammaLevel,
-    // NoFog
+    // Render: NoFog
     NoFogEnabled,
     NoFogAtmospheric,
     NoFogWater,
     NoFogLava,
     NoFogPowderSnow,
-    // Player ESP
+    // Render: Player ESP
     EspEnabled,
+    EspOutline,
     EspBox,
     EspFill,
     EspTracers,
@@ -229,7 +325,7 @@ pub enum ControlId {
     EspFillAlpha,
     EspColor,
     EspSneakColor,
-    // Elytra Dungeon Finder
+    // Render: Elytra Dungeon Finder
     ElytraEnabled,
     ElytraEndOnly,
     ElytraShowElytra,
@@ -248,7 +344,33 @@ pub enum ControlId {
     ElytraShipColor,
     ElytraCityColor,
     ElytraClearRescan,
-    // Boat Fly
+    // Render: NewChunks
+    NewChunksEnabled,
+    NewChunksShowNew,
+    NewChunksShowOld,
+    NewChunksFollowPlayerY,
+    NewChunksRenderY,
+    NewChunksFill,
+    NewChunksOutline,
+    NewChunksThroughWalls,
+    NewChunksRange,
+    NewChunksFillAlpha,
+    NewChunksLineWidth,
+    NewChunksNewColor,
+    NewChunksOldColor,
+    NewChunksClearCache,
+    // Movement: Timer
+    TimerEnabled,
+    TimerSpeed,
+    // Movement: Scaffold
+    ScaffoldEnabled,
+    ScaffoldAutoSwitch,
+    ScaffoldSafeWalk,
+    ScaffoldTower,
+    ScaffoldKeepY,
+    ScaffoldSwingHand,
+    ScaffoldPlaceDelay,
+    // Movement: Boat Fly
     BoatFlyEnabled,
     BoatFlyHSpeed,
     BoatFlyVSpeed,
@@ -257,6 +379,22 @@ pub enum ControlId {
     BoatFlyLockYaw,
     BoatFlyAntiKick,
     BoatFlyCancelFall,
+    // Movement: Freecam
+    FreecamActive,
+    FreecamNoclip,
+    FreecamSpeed,
+    // Interaction: AutoFish
+    AutoFishEnabled,
+    AutoFishRecast,
+    AutoFishDetectMotion,
+    AutoFishProtectRod,
+    AutoFishAntiAfk,
+    AutoFishAfkInterval,
+    AutoFishReelDelay,
+    AutoFishRecastDelay,
+    AutoFishMinDurability,
+    // Interaction: Bridging
+    BridgingEnabled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,11 +403,11 @@ enum DragTarget {
     ColorChannel(ControlId, u8), // 0 = R, 1 = G, 2 = B
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum RowKind {
     Toggle {
         id: ControlId,
-        label: &'static str,
+        label: String,
         value: bool,
     },
     Slider {
@@ -293,7 +431,7 @@ enum RowKind {
     },
     Info {
         label: &'static str,
-        value: &'static str,
+        value: String,
     },
 }
 
@@ -301,11 +439,13 @@ enum RowKind {
 enum SliderFormat {
     Multiplier,
     Ticks,
+    Seconds,
     Durability,
     Blocks,
     LineWidth,
     Percent,
     Speed,
+    YLevel,
 }
 
 impl SliderFormat {
@@ -313,17 +453,19 @@ impl SliderFormat {
         match self {
             SliderFormat::Multiplier => format!("{value:.2}x"),
             SliderFormat::Ticks => format!("{} ticks", value.round() as i32),
+            SliderFormat::Seconds => format!("{} s", value.round() as i32),
             SliderFormat::Durability => format!("{} left", value.round() as i32),
             SliderFormat::Blocks => format!("{} blk", value.round() as i32),
             SliderFormat::LineWidth => format!("{value:.1} px"),
             SliderFormat::Percent => format!("{}%", (value * 100.0).round() as i32),
             SliderFormat::Speed => format!("{value:.2} b/t"),
+            SliderFormat::YLevel => format!("Y = {}", value.round() as i32),
         }
     }
 }
 
 impl RowKind {
-    fn height(self) -> f32 {
+    fn height(&self) -> f32 {
         match self {
             RowKind::Toggle { .. } => TOGGLE_ROW_H,
             RowKind::Slider { .. } => SLIDER_ROW_H,
@@ -343,6 +485,7 @@ pub struct PanelAction {
     pub close_panel: bool,
     pub toggle_freecam: bool,
     pub clear_elytra_cache: bool,
+    pub clear_newchunks_cache: bool,
     pub consumed: bool,
 }
 
@@ -350,6 +493,7 @@ pub struct PanelAction {
 pub struct PanelState {
     pub tab: Tab,
     pub scroll: f32,
+    pub sidebar_scroll: f32,
     pub last_screen_size: [f32; 2],
     drag: Option<DragTarget>,
     status_text: Option<&'static str>,
@@ -361,6 +505,7 @@ impl Default for PanelState {
         Self {
             tab: Tab::Gamma,
             scroll: 0.0,
+            sidebar_scroll: 0.0,
             last_screen_size: [640.0, 360.0],
             drag: None,
             status_text: None,
@@ -386,8 +531,8 @@ impl PanelRects {
     fn compute(screen: [f32; 2]) -> Self {
         let sw = screen[0].max(320.0);
         let sh = screen[1].max(240.0);
-        let pw = (sw - 36.0).clamp(300.0, 524.0);
-        let ph = (sh - 32.0).clamp(220.0, 352.0);
+        let pw = (sw - 32.0).clamp(310.0, 548.0);
+        let ph = (sh - 24.0).clamp(220.0, 368.0);
         let px = ((sw - pw) * 0.5).floor();
         let py = ((sh - ph) * 0.5).floor();
 
@@ -418,10 +563,46 @@ impl PanelRects {
         }
     }
 
-    fn tab_rect(&self, index: usize) -> [f32; 4] {
-        let x = self.sidebar[0] + 6.0;
-        let y = self.sidebar[1] + 6.0 + index as f32 * (TAB_H + TAB_GAP);
-        [x, y, self.sidebar[2] - 12.0, TAB_H]
+    fn sidebar_total_height() -> f32 {
+        let mut h = SIDEBAR_PAD_TOP;
+        for &item in &SIDEBAR_ITEMS {
+            match item {
+                SidebarItem::Header(_) => h += SIDEBAR_HEADER_H + 2.0,
+                SidebarItem::Tab(_) => h += TAB_H + TAB_GAP,
+            }
+        }
+        h + SIDEBAR_PAD_TOP
+    }
+
+    fn sidebar_item_rects(&self, scroll: f32) -> Vec<(SidebarItem, [f32; 4])> {
+        let x = self.sidebar[0] + 5.0;
+        let w = self.sidebar[2] - 11.0;
+        let mut y = self.sidebar[1] + SIDEBAR_PAD_TOP - scroll;
+        let mut out = Vec::with_capacity(SIDEBAR_ITEMS.len());
+        for &item in &SIDEBAR_ITEMS {
+            match item {
+                SidebarItem::Header(_) => {
+                    out.push((item, [x, y, w, SIDEBAR_HEADER_H]));
+                    y += SIDEBAR_HEADER_H + 2.0;
+                }
+                SidebarItem::Tab(_) => {
+                    out.push((item, [x, y, w, TAB_H]));
+                    y += TAB_H + TAB_GAP;
+                }
+            }
+        }
+        out
+    }
+
+    #[cfg(test)]
+    fn tab_rect(&self, target: Tab, scroll: f32) -> [f32; 4] {
+        self.sidebar_item_rects(scroll)
+            .into_iter()
+            .find_map(|(item, rect)| match item {
+                SidebarItem::Tab(t) if t == target => Some(rect),
+                _ => None,
+            })
+            .expect("tab must exist in SIDEBAR_ITEMS")
     }
 }
 
@@ -453,7 +634,7 @@ impl PanelState {
         canvas: &mut dyn PanelCanvas,
         mouse: [f32; 2],
         cfg: &SuiteConfig,
-        freecam_active: bool,
+        ctx: PanelContext<'_>,
     ) {
         let size = canvas.size();
         self.last_screen_size = size;
@@ -504,7 +685,7 @@ impl PanelState {
             CLOSE_HOVER,
         );
 
-        // Sidebar
+        // Sidebar with categorized RENDER / INTERACTION sections
         canvas.fill(rects.sidebar, SIDEBAR_BG);
         canvas.fill(
             [
@@ -515,56 +696,97 @@ impl PanelState {
             ],
             DIVIDER,
         );
-        for (idx, &tab) in Tab::ALL.iter().enumerate() {
-            let tr = rects.tab_rect(idx);
-            let selected = tab == self.tab;
-            let hovered = hit(mouse, tr);
-            if selected {
-                canvas.fill(tr, ACCENT_SOFT);
-                canvas.fill([tr[0], tr[1], 2.5, tr[3]], ACCENT);
-            } else if hovered {
-                canvas.fill(tr, TAB_HOVER);
-            }
 
-            let label_x = tr[0] + 8.0;
-            let label_y = tr[1] + ((tr[3] - 8.0) * 0.5).floor();
-            canvas.text(
-                tab.label(),
-                [label_x, label_y],
-                if selected { TEXT_PRIMARY } else { TEXT_MUTED },
-                selected,
-            );
+        let sb_total_h = PanelRects::sidebar_total_height();
+        let sb_max_scroll = (sb_total_h - rects.sidebar[3]).max(0.0);
+        self.sidebar_scroll = self.sidebar_scroll.clamp(0.0, sb_max_scroll);
 
-            // Status dot + hotkey pill on right side of sidebar tab
-            let mut right_x = tr[0] + tr[2] - 6.0;
-            if let Some(is_on) = tab.enabled_indicator(cfg, freecam_active) {
-                let dot_size = 5.0;
-                right_x -= dot_size;
-                canvas.fill(
-                    [right_x, tr[1] + ((tr[3] - dot_size) * 0.5).floor(), dot_size, dot_size],
-                    if is_on { STATUS_ON } else { STATUS_OFF },
-                );
-                right_x -= 4.0;
+        canvas.push_clip(rects.sidebar);
+        let mouse_in_sidebar = hit(mouse, rects.sidebar);
+        for (item, tr) in rects.sidebar_item_rects(self.sidebar_scroll) {
+            if tr[1] + tr[3] < rects.sidebar[1] - 2.0
+                || tr[1] > rects.sidebar[1] + rects.sidebar[3] + 2.0
+            {
+                continue;
             }
-            if let Some(hk) = tab.hotkey() {
-                let hk_w = canvas.text_width(hk);
-                right_x -= hk_w;
-                canvas.text(hk, [right_x, label_y], TEXT_DIM, false);
+            match item {
+                SidebarItem::Header(cat) => {
+                    canvas.fill([tr[0] + 2.0, tr[1] + 2.0, tr[2] - 4.0, 1.0], DIVIDER);
+                    canvas.text(cat.label(), [tr[0] + 5.0, tr[1] + 5.0], cat.accent(), false);
+                }
+                SidebarItem::Tab(tab) => {
+                    let selected = tab == self.tab;
+                    let hovered = mouse_in_sidebar && hit(mouse, tr);
+                    let cat_accent = tab.category().accent();
+                    if selected {
+                        canvas.fill(tr, (cat_accent & 0x00FF_FFFF) | 0x2E00_0000);
+                        canvas.fill([tr[0], tr[1], 2.5, tr[3]], cat_accent);
+                    } else if hovered {
+                        canvas.fill(tr, TAB_HOVER);
+                    }
+
+                    let label_x = tr[0] + 7.0;
+                    let label_y = tr[1] + ((tr[3] - 8.0) * 0.5).floor();
+                    canvas.text(
+                        tab.label(),
+                        [label_x, label_y],
+                        if selected { TEXT_PRIMARY } else { TEXT_MUTED },
+                        selected,
+                    );
+
+                    // Status dot + live user-bound hotkey badge on right side of sidebar tab
+                    let mut right_x = tr[0] + tr[2] - 4.0;
+                    if let Some(is_on) = tab.enabled_indicator(cfg, ctx.freecam_active) {
+                        let dot_size = 5.0;
+                        right_x -= dot_size;
+                        canvas.fill(
+                            [
+                                right_x,
+                                tr[1] + ((tr[3] - dot_size) * 0.5).floor(),
+                                dot_size,
+                                dot_size,
+                            ],
+                            if is_on { STATUS_ON } else { STATUS_OFF },
+                        );
+                        right_x -= 4.0;
+                    }
+                    if let Some(hk) = tab.hotkey_badge(ctx.keybinds) {
+                        let hk_w = canvas.text_width(&hk);
+                        right_x -= hk_w;
+                        canvas.text(&hk, [right_x, label_y], TEXT_DIM, false);
+                    }
+                }
             }
         }
+        canvas.pop_clip();
 
-        // Content header (tab title + subtitle)
+        if sb_max_scroll > 0.5 {
+            let sb_x = rects.sidebar[0] + rects.sidebar[2] - 4.0;
+            canvas.fill([sb_x, rects.sidebar[1] + 2.0, 2.0, rects.sidebar[3] - 4.0], SCROLL_TRACK);
+            let track_h = rects.sidebar[3] - 4.0;
+            let thumb_h = (track_h * (rects.sidebar[3] / sb_total_h)).clamp(16.0, track_h);
+            let thumb_y = rects.sidebar[1] + 2.0 + (self.sidebar_scroll / sb_max_scroll) * (track_h - thumb_h);
+            canvas.fill([sb_x, thumb_y, 2.0, thumb_h], SCROLL_THUMB);
+        }
+
+        // Content header (tab title + category pill + subtitle)
         let cx = rects.content[0] + CONTENT_PAD;
         let cy = rects.content[1] + 8.0;
         let cw = (rects.content[2] - CONTENT_PAD * 2.0 - 6.0).max(80.0);
         canvas.text(self.tab.label(), [cx, cy], TEXT_PRIMARY, true);
+        let cat = self.tab.category();
+        let cat_label = cat.label();
+        let cat_w = canvas.text_width(cat_label) + 10.0;
+        let cat_x = cx + cw - cat_w;
+        canvas.fill([cat_x, cy - 1.0, cat_w, 11.0], (cat.accent() & 0x00FF_FFFF) | 0x2600_0000);
+        canvas.text(cat_label, [cat_x + 5.0, cy + 1.0], cat.accent(), false);
         canvas.text(self.tab.subtitle(), [cx, cy + 12.0], TEXT_DIM, false);
         canvas.fill([cx, cy + 24.0, cw, 1.0], DIVIDER);
 
         // Scrollable rows viewport
         let view_y = cy + 29.0;
         let view_h = (rects.content[1] + rects.content[3] - view_y - 6.0).max(20.0);
-        let rows = build_rows(self.tab, cfg, freecam_active);
+        let rows = build_rows(self.tab, cfg, ctx);
         let total_h = rows_total_height(&rows);
         let max_scroll = (total_h - view_h).max(0.0);
         self.scroll = self.scroll.clamp(0.0, max_scroll);
@@ -577,7 +799,7 @@ impl PanelState {
                 let rr = [cx, row_y, cw, rh];
                 let hovered = hit(mouse, [rects.content[0], view_y, rects.content[2], view_h])
                     && hit(mouse, rr);
-                draw_row(canvas, rr, *row, mouse, hovered);
+                draw_row(canvas, rr, row, mouse, hovered);
             }
             row_y += rh + ROW_GAP;
         }
@@ -592,7 +814,7 @@ impl PanelState {
             canvas.fill([sb_x, thumb_y, 3.0, thumb_h], SCROLL_THUMB);
         }
 
-        // Footer
+        // Footer (shows live rebound menu key)
         let f = rects.footer;
         canvas.fill(f, FOOTER_BG);
         canvas.fill([f[0], f[1], f[2], 1.0], DIVIDER);
@@ -611,9 +833,9 @@ impl PanelState {
             },
             false,
         );
-        let hint = "Right Shift / ESC to close";
-        let hint_w = canvas.text_width(hint);
-        canvas.text(hint, [f[0] + f[2] - hint_w - 10.0, fy], TEXT_DIM, false);
+        let hint = format!("{} / ESC to close", ctx.keybinds.menu.full_name());
+        let hint_w = canvas.text_width(&hint);
+        canvas.text(&hint, [f[0] + f[2] - hint_w - 10.0, fy], TEXT_DIM, false);
     }
 
     pub fn mouse_pressed(
@@ -621,7 +843,7 @@ impl PanelState {
         mouse: [f32; 2],
         button: i32,
         cfg: &mut SuiteConfig,
-        freecam_active: bool,
+        ctx: PanelContext<'_>,
     ) -> PanelAction {
         let mut action = PanelAction {
             consumed: true,
@@ -660,15 +882,20 @@ impl PanelState {
         }
 
         // Sidebar tabs
-        for (idx, &tab) in Tab::ALL.iter().enumerate() {
-            if hit(mouse, rects.tab_rect(idx)) {
-                if self.tab != tab {
-                    self.tab = tab;
-                    self.scroll = 0.0;
-                    self.drag = None;
+        if hit(mouse, rects.sidebar) {
+            for (item, tr) in rects.sidebar_item_rects(self.sidebar_scroll) {
+                if let SidebarItem::Tab(tab) = item
+                    && hit(mouse, tr)
+                {
+                    if self.tab != tab {
+                        self.tab = tab;
+                        self.scroll = 0.0;
+                        self.drag = None;
+                    }
+                    return action;
                 }
-                return action;
             }
+            return action;
         }
 
         // Content rows
@@ -682,7 +909,7 @@ impl PanelState {
             return action;
         }
 
-        let rows = build_rows(self.tab, cfg, freecam_active);
+        let rows = build_rows(self.tab, cfg, ctx);
         let mut row_y = view_y - self.scroll;
         for row in rows {
             let rh = row.height();
@@ -728,6 +955,9 @@ impl PanelState {
                         if id == ControlId::ElytraClearRescan {
                             action.clear_elytra_cache = true;
                             self.set_status("Rescanning chunks...");
+                        } else if id == ControlId::NewChunksClearCache {
+                            action.clear_newchunks_cache = true;
+                            self.set_status("NewChunks cache cleared");
                         }
                     }
                     RowKind::Info { .. } => {}
@@ -744,7 +974,7 @@ impl PanelState {
         &mut self,
         mouse: [f32; 2],
         cfg: &mut SuiteConfig,
-        freecam_active: bool,
+        ctx: PanelContext<'_>,
     ) -> PanelAction {
         let mut action = PanelAction {
             consumed: true,
@@ -759,24 +989,24 @@ impl PanelState {
         let cw = (rects.content[2] - CONTENT_PAD * 2.0 - 6.0).max(80.0);
         let view_y = cy + 29.0;
 
-        let rows = build_rows(self.tab, cfg, freecam_active);
+        let rows = build_rows(self.tab, cfg, ctx);
         let mut row_y = view_y - self.scroll;
         for row in rows {
             let rh = row.height();
             let rr = [cx, row_y, cw, rh];
-            match (drag, row) {
-                (DragTarget::Slider(target), RowKind::Slider { id, .. }) if target == id => {
+            match (drag, &row) {
+                (DragTarget::Slider(target), RowKind::Slider { id, .. }) if target == *id => {
                     let track = slider_track_rect(rr);
-                    if apply_slider_at_x(cfg, id, mouse[0], track) {
+                    if apply_slider_at_x(cfg, *id, mouse[0], track) {
                         action.config_changed = true;
                     }
                     return action;
                 }
                 (DragTarget::ColorChannel(target, ch), RowKind::Color { id, .. })
-                    if target == id =>
+                    if target == *id =>
                 {
                     let bar = color_channel_rect(rr, ch);
-                    if apply_color_channel_at_x(cfg, id, ch, mouse[0], bar) {
+                    if apply_color_channel_at_x(cfg, *id, ch, mouse[0], bar) {
                         action.config_changed = true;
                     }
                     return action;
@@ -798,16 +1028,23 @@ impl PanelState {
 
     pub fn mouse_scrolled(
         &mut self,
+        mouse: [f32; 2],
         scroll_y: f64,
         cfg: &SuiteConfig,
-        freecam_active: bool,
+        ctx: PanelContext<'_>,
     ) -> PanelAction {
         let rects = PanelRects::compute(self.last_screen_size);
-        let view_y = rects.content[1] + 8.0 + 29.0;
-        let view_h = (rects.content[1] + rects.content[3] - view_y - 6.0).max(20.0);
-        let total_h = rows_total_height(&build_rows(self.tab, cfg, freecam_active));
-        let max_scroll = (total_h - view_h).max(0.0);
-        self.scroll = (self.scroll - (scroll_y as f32) * 18.0).clamp(0.0, max_scroll);
+        if hit(mouse, rects.sidebar) {
+            let max_sb = (PanelRects::sidebar_total_height() - rects.sidebar[3]).max(0.0);
+            self.sidebar_scroll =
+                (self.sidebar_scroll - (scroll_y as f32) * 16.0).clamp(0.0, max_sb);
+        } else {
+            let view_y = rects.content[1] + 8.0 + 29.0;
+            let view_h = (rects.content[1] + rects.content[3] - view_y - 6.0).max(20.0);
+            let total_h = rows_total_height(&build_rows(self.tab, cfg, ctx));
+            let max_scroll = (total_h - view_h).max(0.0);
+            self.scroll = (self.scroll - (scroll_y as f32) * 18.0).clamp(0.0, max_scroll);
+        }
         PanelAction {
             consumed: true,
             ..PanelAction::default()
@@ -815,164 +1052,110 @@ impl PanelState {
     }
 }
 
-fn build_rows(tab: Tab, cfg: &SuiteConfig, freecam_active: bool) -> Vec<RowKind> {
+fn build_rows(tab: Tab, cfg: &SuiteConfig, ctx: PanelContext<'_>) -> Vec<RowKind> {
+    let kb = ctx.keybinds;
     match tab {
         Tab::General => vec![
             RowKind::Toggle {
                 id: ControlId::ChatFeedback,
-                label: "Chat Toggle Messages",
+                label: "Chat Toggle Messages".to_owned(),
                 value: cfg.chat_feedback,
             },
             RowKind::Info {
                 label: "Config Panel Key",
-                value: "Right Shift",
+                value: kb.menu.full_name(),
+            },
+            RowKind::Info {
+                label: "Render Hotkeys",
+                value: format!(
+                    "{} / {} / {} / {} / {} / {}",
+                    kb.xray.badge(),
+                    kb.gamma.badge(),
+                    kb.nofog.badge(),
+                    kb.esp.badge(),
+                    kb.elytra.badge(),
+                    kb.newchunks.badge(),
+                ),
+            },
+            RowKind::Info {
+                label: "Movement Hotkeys",
+                value: format!(
+                    "{} / {} / {} / {}",
+                    kb.timer.badge(),
+                    kb.scaffold.badge(),
+                    kb.boatfly.badge(),
+                    kb.freecam.badge(),
+                ),
+            },
+            RowKind::Info {
+                label: "Interaction Hotkeys",
+                value: format!("{} / {}", kb.autofish.badge(), kb.bridging.badge()),
+            },
+            RowKind::Info {
+                label: "Rebind Keys",
+                value: "Options -> Controls -> Horizon Suite".to_owned(),
             },
             RowKind::Info {
                 label: "Config File",
-                value: "config/horizon_suite.toml",
-            },
-            RowKind::Info {
-                label: "Module Hotkeys",
-                value: "U / K / X / B / G / N / J / Y / V",
-            },
-        ],
-        Tab::Freecam => vec![
-            RowKind::Toggle {
-                id: ControlId::FreecamActive,
-                label: "Freecam Active [U]",
-                value: freecam_active,
-            },
-            RowKind::Toggle {
-                id: ControlId::FreecamNoclip,
-                label: "Noclip (Fly Through Blocks)",
-                value: cfg.freecam.noclip,
-            },
-            RowKind::Slider {
-                id: ControlId::FreecamSpeed,
-                label: "Flight Speed",
-                min: freecam::MIN_SPEED,
-                max: freecam::MAX_SPEED,
-                step: freecam::SPEED_STEP,
-                value: cfg.freecam.speed,
-                format: SliderFormat::Multiplier,
-            },
-        ],
-        Tab::AutoFish => vec![
-            RowKind::Toggle {
-                id: ControlId::AutoFishEnabled,
-                label: "Enable AutoFish [K]",
-                value: cfg.autofish.enabled,
-            },
-            RowKind::Toggle {
-                id: ControlId::AutoFishRecast,
-                label: "Auto-Recast After Catch",
-                value: cfg.autofish.recast,
-            },
-            RowKind::Toggle {
-                id: ControlId::AutoFishDetectMotion,
-                label: "Bobber Motion Fallback",
-                value: cfg.autofish.detect_motion,
-            },
-            RowKind::Toggle {
-                id: ControlId::AutoFishProtectRod,
-                label: "Protect Low-Durability Rod",
-                value: cfg.autofish.protect_rod,
-            },
-            RowKind::Slider {
-                id: ControlId::AutoFishReelDelay,
-                label: "Reel Delay",
-                min: MIN_REEL_DELAY,
-                max: MAX_REEL_DELAY,
-                step: 1.0,
-                value: f64::from(cfg.autofish.reel_delay),
-                format: SliderFormat::Ticks,
-            },
-            RowKind::Slider {
-                id: ControlId::AutoFishRecastDelay,
-                label: "Recast Delay",
-                min: MIN_RECAST_DELAY,
-                max: MAX_RECAST_DELAY,
-                step: 1.0,
-                value: f64::from(cfg.autofish.recast_delay),
-                format: SliderFormat::Ticks,
-            },
-            RowKind::Slider {
-                id: ControlId::AutoFishMinDurability,
-                label: "Min Rod Durability",
-                min: MIN_DURABILITY_LIMIT,
-                max: MAX_DURABILITY_LIMIT,
-                step: 1.0,
-                value: f64::from(cfg.autofish.min_durability),
-                format: SliderFormat::Durability,
+                value: format!("config/{CONFIG_FILE_NAME}"),
             },
         ],
         Tab::XRay => vec![
             RowKind::Toggle {
                 id: ControlId::XRayEnabled,
-                label: "Enable X-Ray [X]",
+                label: format!("Enable X-Ray [{}]", kb.xray.badge()),
                 value: cfg.xray.enabled,
             },
             RowKind::Toggle {
                 id: ControlId::XRayValuableOres,
-                label: "Valuable Ores (Diamond/Gold/Debris)",
+                label: "Valuable Ores (Diamond/Gold/Debris)".to_owned(),
                 value: cfg.xray.show_valuable_ores,
             },
             RowKind::Toggle {
                 id: ControlId::XRayCommonOres,
-                label: "Common Ores (Iron/Coal/Copper)",
+                label: "Common Ores (Iron/Coal/Copper)".to_owned(),
                 value: cfg.xray.show_common_ores,
             },
             RowKind::Toggle {
                 id: ControlId::XRaySpawners,
-                label: "Spawners & Special Blocks",
+                label: "Spawners, Vaults & Sculk Shriekers".to_owned(),
                 value: cfg.xray.show_spawners,
             },
             RowKind::Toggle {
                 id: ControlId::XRayContainers,
-                label: "Containers & Loot",
+                label: "Containers & Loot".to_owned(),
                 value: cfg.xray.show_containers,
             },
             RowKind::Toggle {
                 id: ControlId::XRayPortals,
-                label: "Portals & Rare Utility",
+                label: "Portals & Rare Utility".to_owned(),
                 value: cfg.xray.show_portals,
             },
             RowKind::Toggle {
                 id: ControlId::XRayFluids,
-                label: "Fluids (Water / Lava)",
+                label: "Fluids (Water / Lava)".to_owned(),
                 value: cfg.xray.show_fluids,
             },
             RowKind::Toggle {
                 id: ControlId::XRayRedstone,
-                label: "Redstone & Rails",
+                label: "Redstone & Rails".to_owned(),
                 value: cfg.xray.show_redstone,
             },
             RowKind::Toggle {
                 id: ControlId::XRayStructures,
-                label: "Structure Hints",
+                label: "Structure Hints".to_owned(),
                 value: cfg.xray.show_structures,
-            },
-        ],
-        Tab::Bridging => vec![
-            RowKind::Toggle {
-                id: ControlId::BridgingEnabled,
-                label: "Enable Bridging Assist [B]",
-                value: cfg.bridging_enabled,
-            },
-            RowKind::Info {
-                label: "Mode",
-                value: "Client-side (SP + MP)",
             },
         ],
         Tab::Gamma => vec![
             RowKind::Toggle {
                 id: ControlId::GammaEnabled,
-                label: "Enable Gamma [G]",
+                label: format!("Enable Gamma [{}]", kb.gamma.badge()),
                 value: cfg.gamma.enabled,
             },
             RowKind::Toggle {
                 id: ControlId::GammaFullbright,
-                label: "Pure Fullbright Lightmap",
+                label: "Pure Fullbright Lightmap".to_owned(),
                 value: cfg.gamma.fullbright,
             },
             RowKind::Slider {
@@ -988,65 +1171,70 @@ fn build_rows(tab: Tab, cfg: &SuiteConfig, freecam_active: bool) -> Vec<RowKind>
         Tab::NoFog => vec![
             RowKind::Toggle {
                 id: ControlId::NoFogEnabled,
-                label: "Enable NoFog [N]",
+                label: format!("Enable NoFog [{}]", kb.nofog.badge()),
                 value: cfg.nofog.enabled,
             },
             RowKind::Toggle {
                 id: ControlId::NoFogAtmospheric,
-                label: "Clear Atmospheric / Distance Fog",
+                label: "Clear Atmospheric / Distance Fog".to_owned(),
                 value: cfg.nofog.atmospheric,
             },
             RowKind::Toggle {
                 id: ControlId::NoFogWater,
-                label: "Clear Underwater Fog",
+                label: "Clear Underwater Fog".to_owned(),
                 value: cfg.nofog.water,
             },
             RowKind::Toggle {
                 id: ControlId::NoFogLava,
-                label: "Clear Lava Fog",
+                label: "Clear Lava Fog".to_owned(),
                 value: cfg.nofog.lava,
             },
             RowKind::Toggle {
                 id: ControlId::NoFogPowderSnow,
-                label: "Clear Powder Snow Fog",
+                label: "Clear Powder Snow Fog".to_owned(),
                 value: cfg.nofog.powder_snow,
             },
         ],
         Tab::Esp => vec![
             RowKind::Toggle {
                 id: ControlId::EspEnabled,
-                label: "Enable Player ESP [J]",
+                label: format!("Enable Player ESP [{}]", kb.esp.badge()),
                 value: cfg.esp.enabled,
             },
             RowKind::Toggle {
+                id: ControlId::EspOutline,
+                label: "Glowing Player Outlines".to_owned(),
+                value: cfg.esp.show_outline,
+            },
+            RowKind::Toggle {
+                id: ControlId::EspShowSelf,
+                label: "Show Self (F5 / Freecam)".to_owned(),
+                value: cfg.esp.show_self,
+            },
+            RowKind::Toggle {
+                id: ControlId::EspNameTags,
+                label: "Force Player Name Tags".to_owned(),
+                value: cfg.esp.force_nametags,
+            },
+            RowKind::Toggle {
+                id: ControlId::EspTracers,
+                label: "Crosshair Tracers".to_owned(),
+                value: cfg.esp.show_tracers,
+            },
+            RowKind::Toggle {
                 id: ControlId::EspBox,
-                label: "3D Bounding Boxes",
+                label: "3D Bounding Boxes (Optional)".to_owned(),
                 value: cfg.esp.show_box,
             },
             RowKind::Toggle {
                 id: ControlId::EspFill,
-                label: "Translucent Box Fill",
+                label: "Translucent Box Fill (Optional)".to_owned(),
                 value: cfg.esp.show_fill,
             },
             RowKind::Toggle {
-                id: ControlId::EspTracers,
-                label: "Crosshair Tracers",
-                value: cfg.esp.show_tracers,
-            },
-            RowKind::Toggle {
                 id: ControlId::EspThroughWalls,
-                label: "Render Through Walls",
+                label: "Render Boxes/Tracers Through Walls".to_owned(),
                 value: cfg.esp.through_walls,
-            },
-            RowKind::Toggle {
-                id: ControlId::EspNameTags,
-                label: "Force Player Name Tags",
-                value: cfg.esp.force_nametags,
-            },
-            RowKind::Toggle {
-                id: ControlId::EspShowSelf,
-                label: "Show Self (F5 / Freecam)",
-                value: cfg.esp.show_self,
             },
             RowKind::Slider {
                 id: ControlId::EspRange,
@@ -1089,67 +1277,67 @@ fn build_rows(tab: Tab, cfg: &SuiteConfig, freecam_active: bool) -> Vec<RowKind>
         Tab::Elytra => vec![
             RowKind::Toggle {
                 id: ControlId::ElytraEnabled,
-                label: "Enable Elytra Finder [Y]",
+                label: format!("Enable Elytra Finder [{}]", kb.elytra.badge()),
                 value: cfg.elytra.enabled,
             },
             RowKind::Toggle {
                 id: ControlId::ElytraEndOnly,
-                label: "Only Active in The End",
+                label: "Only Active in The End".to_owned(),
                 value: cfg.elytra.end_only,
             },
             RowKind::Toggle {
                 id: ControlId::ElytraShowElytra,
-                label: "Detect Elytra Item Frames",
+                label: "Detect Elytra Item Frames".to_owned(),
                 value: cfg.elytra.show_elytra,
             },
             RowKind::Toggle {
                 id: ControlId::ElytraShowShips,
-                label: "Detect End Ships (Dragon Head)",
+                label: "Detect End Ships (Dragon Head)".to_owned(),
                 value: cfg.elytra.show_ships,
             },
             RowKind::Toggle {
                 id: ControlId::ElytraShowCities,
-                label: "Detect End Cities (Purpur)",
+                label: "Detect End Cities (Purpur)".to_owned(),
                 value: cfg.elytra.show_cities,
             },
             RowKind::Toggle {
                 id: ControlId::ElytraShowPredicted,
-                label: "Seed Predictor (Unloaded Cities)",
+                label: "Seed Predictor (Unloaded Cities)".to_owned(),
                 value: cfg.elytra.show_predicted,
             },
             RowKind::Toggle {
                 id: ControlId::ElytraBox,
-                label: "3D Highlight Boxes",
+                label: "3D Highlight Boxes".to_owned(),
                 value: cfg.elytra.show_box,
             },
             RowKind::Toggle {
                 id: ControlId::ElytraBeacon,
-                label: "Sky Beacon Beams",
+                label: "Sky Beacon Beams (Far-Projected)".to_owned(),
                 value: cfg.elytra.show_beacon,
             },
             RowKind::Toggle {
                 id: ControlId::ElytraTracers,
-                label: "3D Crosshair Tracers",
+                label: "3D Crosshair Tracers".to_owned(),
                 value: cfg.elytra.show_tracers,
             },
             RowKind::Toggle {
                 id: ControlId::ElytraHud,
-                label: "On-Screen HUD Radar",
+                label: "On-Screen HUD Radar".to_owned(),
                 value: cfg.elytra.show_hud,
             },
             RowKind::Toggle {
                 id: ControlId::ElytraChatAlerts,
-                label: "Chat Discovery Alerts",
+                label: "Chat Discovery Alerts".to_owned(),
                 value: cfg.elytra.chat_alerts,
             },
             RowKind::Toggle {
                 id: ControlId::ElytraThroughWalls,
-                label: "Render Through Walls",
+                label: "Render Through Walls".to_owned(),
                 value: cfg.elytra.through_walls,
             },
             RowKind::Slider {
                 id: ControlId::ElytraRange,
-                label: "3D Render Range",
+                label: "Max Range (Scan + Seed Radar)",
                 min: ELYTRA_MIN_RANGE,
                 max: ELYTRA_MAX_RANGE,
                 step: ELYTRA_RANGE_STEP,
@@ -1186,18 +1374,269 @@ fn build_rows(tab: Tab, cfg: &SuiteConfig, freecam_active: bool) -> Vec<RowKind>
                 button_text: "Clear & Rescan",
             },
             RowKind::Info {
-                label: "MP Seed Override",
-                value: if cfg.elytra.custom_seed.is_some() {
-                    "Custom (in toml)"
+                label: "Seed Status",
+                value: ctx.elytra_seed_status.to_owned(),
+            },
+        ],
+        Tab::NewChunks => vec![
+            RowKind::Toggle {
+                id: ControlId::NewChunksEnabled,
+                label: format!("Enable NewChunks [{}]", kb.newchunks.badge()),
+                value: cfg.newchunks.enabled,
+            },
+            RowKind::Toggle {
+                id: ControlId::NewChunksShowNew,
+                label: "Highlight New Chunks (Flowing Updates)".to_owned(),
+                value: cfg.newchunks.show_new,
+            },
+            RowKind::Toggle {
+                id: ControlId::NewChunksShowOld,
+                label: "Highlight Old Chunks (Pre-Existing Flow)".to_owned(),
+                value: cfg.newchunks.show_old,
+            },
+            RowKind::Toggle {
+                id: ControlId::NewChunksFollowPlayerY,
+                label: "Follow Player Y Level".to_owned(),
+                value: cfg.newchunks.follow_player_y,
+            },
+            RowKind::Slider {
+                id: ControlId::NewChunksRenderY,
+                label: "Fixed Render Y (When Follow Off)",
+                min: NEWCHUNKS_MIN_Y,
+                max: NEWCHUNKS_MAX_Y,
+                step: NEWCHUNKS_Y_STEP,
+                value: cfg.newchunks.render_y,
+                format: SliderFormat::YLevel,
+            },
+            RowKind::Toggle {
+                id: ControlId::NewChunksFill,
+                label: "Translucent Chunk Fill".to_owned(),
+                value: cfg.newchunks.show_fill,
+            },
+            RowKind::Toggle {
+                id: ControlId::NewChunksOutline,
+                label: "Chunk Perimeter Outline".to_owned(),
+                value: cfg.newchunks.show_outline,
+            },
+            RowKind::Toggle {
+                id: ControlId::NewChunksThroughWalls,
+                label: "Render Through Walls".to_owned(),
+                value: cfg.newchunks.through_walls,
+            },
+            RowKind::Slider {
+                id: ControlId::NewChunksRange,
+                label: "Render Range",
+                min: NEWCHUNKS_MIN_RANGE,
+                max: NEWCHUNKS_MAX_RANGE,
+                step: NEWCHUNKS_RANGE_STEP,
+                value: cfg.newchunks.range,
+                format: SliderFormat::Blocks,
+            },
+            RowKind::Slider {
+                id: ControlId::NewChunksFillAlpha,
+                label: "Fill Opacity",
+                min: NEWCHUNKS_MIN_FILL_ALPHA,
+                max: NEWCHUNKS_MAX_FILL_ALPHA,
+                step: NEWCHUNKS_FILL_ALPHA_STEP,
+                value: f64::from(cfg.newchunks.fill_alpha),
+                format: SliderFormat::Percent,
+            },
+            RowKind::Slider {
+                id: ControlId::NewChunksLineWidth,
+                label: "Line Width",
+                min: NEWCHUNKS_MIN_LINE_WIDTH,
+                max: NEWCHUNKS_MAX_LINE_WIDTH,
+                step: NEWCHUNKS_LINE_WIDTH_STEP,
+                value: f64::from(cfg.newchunks.line_width),
+                format: SliderFormat::LineWidth,
+            },
+            RowKind::Color {
+                id: ControlId::NewChunksNewColor,
+                label: "New Chunk Color",
+                rgb: cfg.newchunks.new_color,
+            },
+            RowKind::Color {
+                id: ControlId::NewChunksOldColor,
+                label: "Old Chunk Color",
+                rgb: cfg.newchunks.old_color,
+            },
+            RowKind::Action {
+                id: ControlId::NewChunksClearCache,
+                label: "Tracked Chunk Cache",
+                button_text: "Clear Cache",
+            },
+            RowKind::Info {
+                label: "Tracked Chunks",
+                value: format!(
+                    "{} new / {} old",
+                    ctx.newchunks_counts.0, ctx.newchunks_counts.1
+                ),
+            },
+        ],
+        Tab::Timer => vec![
+            RowKind::Toggle {
+                id: ControlId::TimerEnabled,
+                label: format!("Enable Timer [{}]", kb.timer.badge()),
+                value: cfg.timer.enabled,
+            },
+            RowKind::Slider {
+                id: ControlId::TimerSpeed,
+                label: "Game Tick Speed",
+                min: TIMER_MIN_SPEED,
+                max: TIMER_MAX_SPEED,
+                step: TIMER_SPEED_STEP,
+                value: cfg.timer.speed,
+                format: SliderFormat::Multiplier,
+            },
+            RowKind::Info {
+                label: "Effective Rate",
+                value: if cfg.timer.enabled {
+                    format!("{:.1} TPS", 20.0 * cfg.timer.speed)
                 } else {
-                    "Auto in SP / Live in MP"
+                    "20.0 TPS (Vanilla)".to_owned()
                 },
+            },
+        ],
+        Tab::Scaffold => vec![
+            RowKind::Toggle {
+                id: ControlId::ScaffoldEnabled,
+                label: format!("Enable Scaffold [{}]", kb.scaffold.badge()),
+                value: cfg.scaffold.enabled,
+            },
+            RowKind::Toggle {
+                id: ControlId::ScaffoldAutoSwitch,
+                label: "Auto-Switch Hotbar Block".to_owned(),
+                value: cfg.scaffold.auto_switch,
+            },
+            RowKind::Toggle {
+                id: ControlId::ScaffoldSafeWalk,
+                label: "Safe Walk (Sneak at Edges)".to_owned(),
+                value: cfg.scaffold.safe_walk,
+            },
+            RowKind::Toggle {
+                id: ControlId::ScaffoldTower,
+                label: "Tower When Holding Space".to_owned(),
+                value: cfg.scaffold.tower,
+            },
+            RowKind::Toggle {
+                id: ControlId::ScaffoldKeepY,
+                label: "Keep Y Level While Bridging".to_owned(),
+                value: cfg.scaffold.keep_y,
+            },
+            RowKind::Toggle {
+                id: ControlId::ScaffoldSwingHand,
+                label: "Swing Hand on Place".to_owned(),
+                value: cfg.scaffold.swing_hand,
+            },
+            RowKind::Slider {
+                id: ControlId::ScaffoldPlaceDelay,
+                label: "Placement Cooldown",
+                min: SCAFFOLD_MIN_DELAY,
+                max: SCAFFOLD_MAX_DELAY,
+                step: 1.0,
+                value: f64::from(cfg.scaffold.place_delay),
+                format: SliderFormat::Ticks,
+            },
+        ],
+        Tab::Freecam => vec![
+            RowKind::Toggle {
+                id: ControlId::FreecamActive,
+                label: format!("Freecam Active [{}]", kb.freecam.badge()),
+                value: ctx.freecam_active,
+            },
+            RowKind::Toggle {
+                id: ControlId::FreecamNoclip,
+                label: "Noclip (Fly Through Blocks)".to_owned(),
+                value: cfg.freecam.noclip,
+            },
+            RowKind::Slider {
+                id: ControlId::FreecamSpeed,
+                label: "Flight Speed",
+                min: freecam::MIN_SPEED,
+                max: freecam::MAX_SPEED,
+                step: freecam::SPEED_STEP,
+                value: cfg.freecam.speed,
+                format: SliderFormat::Multiplier,
+            },
+        ],
+        Tab::AutoFish => vec![
+            RowKind::Toggle {
+                id: ControlId::AutoFishEnabled,
+                label: format!("Enable AutoFish [{}]", kb.autofish.badge()),
+                value: cfg.autofish.enabled,
+            },
+            RowKind::Toggle {
+                id: ControlId::AutoFishRecast,
+                label: "Auto-Recast After Catch".to_owned(),
+                value: cfg.autofish.recast,
+            },
+            RowKind::Toggle {
+                id: ControlId::AutoFishDetectMotion,
+                label: "Bobber Motion Fallback".to_owned(),
+                value: cfg.autofish.detect_motion,
+            },
+            RowKind::Toggle {
+                id: ControlId::AutoFishProtectRod,
+                label: "Protect Low-Durability Rod".to_owned(),
+                value: cfg.autofish.protect_rod,
+            },
+            RowKind::Toggle {
+                id: ControlId::AutoFishAntiAfk,
+                label: "Anti-AFK (Subtle Left/Right)".to_owned(),
+                value: cfg.autofish.anti_afk,
+            },
+            RowKind::Slider {
+                id: ControlId::AutoFishAfkInterval,
+                label: "Anti-AFK Interval",
+                min: MIN_AFK_INTERVAL_SECS,
+                max: MAX_AFK_INTERVAL_SECS,
+                step: AFK_INTERVAL_STEP_SECS,
+                value: f64::from(cfg.autofish.afk_interval_secs),
+                format: SliderFormat::Seconds,
+            },
+            RowKind::Slider {
+                id: ControlId::AutoFishReelDelay,
+                label: "Reel Delay",
+                min: MIN_REEL_DELAY,
+                max: MAX_REEL_DELAY,
+                step: 1.0,
+                value: f64::from(cfg.autofish.reel_delay),
+                format: SliderFormat::Ticks,
+            },
+            RowKind::Slider {
+                id: ControlId::AutoFishRecastDelay,
+                label: "Recast Delay",
+                min: MIN_RECAST_DELAY,
+                max: MAX_RECAST_DELAY,
+                step: 1.0,
+                value: f64::from(cfg.autofish.recast_delay),
+                format: SliderFormat::Ticks,
+            },
+            RowKind::Slider {
+                id: ControlId::AutoFishMinDurability,
+                label: "Min Rod Durability",
+                min: MIN_DURABILITY_LIMIT,
+                max: MAX_DURABILITY_LIMIT,
+                step: 1.0,
+                value: f64::from(cfg.autofish.min_durability),
+                format: SliderFormat::Durability,
+            },
+        ],
+        Tab::Bridging => vec![
+            RowKind::Toggle {
+                id: ControlId::BridgingEnabled,
+                label: format!("Enable Bridging Assist [{}]", kb.bridging.badge()),
+                value: cfg.bridging_enabled,
+            },
+            RowKind::Info {
+                label: "Mode",
+                value: "Client-side (SP + MP)".to_owned(),
             },
         ],
         Tab::BoatFly => vec![
             RowKind::Toggle {
                 id: ControlId::BoatFlyEnabled,
-                label: "Enable Boat Fly [V]",
+                label: format!("Enable Boat Fly [{}]", kb.boatfly.badge()),
                 value: cfg.boatfly.enabled,
             },
             RowKind::Slider {
@@ -1220,7 +1659,7 @@ fn build_rows(tab: Tab, cfg: &SuiteConfig, freecam_active: bool) -> Vec<RowKind>
             },
             RowKind::Toggle {
                 id: ControlId::BoatFlyHover,
-                label: "Hover (Zero Gravity)",
+                label: "Hover (Zero Gravity)".to_owned(),
                 value: cfg.boatfly.hover,
             },
             RowKind::Slider {
@@ -1234,22 +1673,22 @@ fn build_rows(tab: Tab, cfg: &SuiteConfig, freecam_active: bool) -> Vec<RowKind>
             },
             RowKind::Toggle {
                 id: ControlId::BoatFlyLockYaw,
-                label: "Lock Yaw to Camera (WASD Strafe)",
+                label: "Lock Yaw to Camera (WASD Strafe)".to_owned(),
                 value: cfg.boatfly.lock_yaw,
             },
             RowKind::Toggle {
                 id: ControlId::BoatFlyAntiKick,
-                label: "Anti-Kick (MP Vehicle Fly)",
+                label: "Anti-Kick (MP Vehicle Fly)".to_owned(),
                 value: cfg.boatfly.anti_kick,
             },
             RowKind::Toggle {
                 id: ControlId::BoatFlyCancelFall,
-                label: "No Fall Damage on Landing",
+                label: "No Fall Damage on Landing".to_owned(),
                 value: cfg.boatfly.cancel_fall,
             },
             RowKind::Info {
                 label: "Controls",
-                value: "WASD Move | Space Up | Ctrl Down",
+                value: "WASD Move | Space Up | Ctrl Down".to_owned(),
             },
         ],
     }
@@ -1279,7 +1718,7 @@ fn draw_button(
 fn draw_row(
     canvas: &mut dyn PanelCanvas,
     rect: [f32; 4],
-    row: RowKind,
+    row: &RowKind,
     mouse: [f32; 2],
     hovered: bool,
 ) {
@@ -1299,8 +1738,8 @@ fn draw_row(
             let pill_h = 12.0;
             let px = rect[0] + rect[2] - pill_w - 8.0;
             let py = rect[1] + ((rect[3] - pill_h) * 0.5).floor();
-            canvas.fill([px, py, pill_w, pill_h], if value { STATUS_ON } else { TRACK_BG });
-            let knob_x = if value { px + pill_w - 10.0 } else { px + 2.0 };
+            canvas.fill([px, py, pill_w, pill_h], if *value { STATUS_ON } else { TRACK_BG });
+            let knob_x = if *value { px + pill_w - 10.0 } else { px + 2.0 };
             canvas.fill([knob_x, py + 2.0, 8.0, 8.0], TEXT_PRIMARY);
         }
         RowKind::Slider {
@@ -1312,7 +1751,7 @@ fn draw_row(
             ..
         } => {
             canvas.text(label, [rect[0] + 8.0, rect[1] + 5.0], TEXT_PRIMARY, false);
-            let formatted = format.format(value);
+            let formatted = format.format(*value);
             let fw = canvas.text_width(&formatted);
             canvas.text(
                 &formatted,
@@ -1322,7 +1761,7 @@ fn draw_row(
             );
 
             let track = slider_track_rect(rect);
-            let ratio = ((value - min) / (max - min).max(1e-6)).clamp(0.0, 1.0) as f32;
+            let ratio = ((*value - *min) / (*max - *min).max(1e-6)).clamp(0.0, 1.0) as f32;
             canvas.fill(track, TRACK_BG);
             let fill_w = (track[2] * ratio).max(0.0);
             if fill_w > 0.5 {
@@ -1332,7 +1771,7 @@ fn draw_row(
             canvas.fill([knob_x, track[1] - 2.0, 6.0, track[3] + 4.0], TEXT_PRIMARY);
         }
         RowKind::Color { label, rgb, .. } => {
-            let rgb = rgb & 0x00FF_FFFF;
+            let rgb = *rgb & 0x00FF_FFFF;
             canvas.text(label, [rect[0] + 8.0, rect[1] + 5.0], TEXT_PRIMARY, false);
             let hex = format!("#{rgb:06X}");
             let hw = canvas.text_width(&hex);
@@ -1448,6 +1887,7 @@ fn toggle_control(cfg: &mut SuiteConfig, id: ControlId) -> bool {
             cfg.autofish.detect_motion = !cfg.autofish.detect_motion;
         }
         ControlId::AutoFishProtectRod => cfg.autofish.protect_rod = !cfg.autofish.protect_rod,
+        ControlId::AutoFishAntiAfk => cfg.autofish.anti_afk = !cfg.autofish.anti_afk,
         ControlId::XRayEnabled => cfg.xray.enabled = !cfg.xray.enabled,
         ControlId::XRayValuableOres => {
             cfg.xray.show_valuable_ores = !cfg.xray.show_valuable_ores;
@@ -1468,6 +1908,7 @@ fn toggle_control(cfg: &mut SuiteConfig, id: ControlId) -> bool {
         ControlId::NoFogLava => cfg.nofog.lava = !cfg.nofog.lava,
         ControlId::NoFogPowderSnow => cfg.nofog.powder_snow = !cfg.nofog.powder_snow,
         ControlId::EspEnabled => cfg.esp.enabled = !cfg.esp.enabled,
+        ControlId::EspOutline => cfg.esp.show_outline = !cfg.esp.show_outline,
         ControlId::EspBox => cfg.esp.show_box = !cfg.esp.show_box,
         ControlId::EspFill => cfg.esp.show_fill = !cfg.esp.show_fill,
         ControlId::EspTracers => cfg.esp.show_tracers = !cfg.esp.show_tracers,
@@ -1486,11 +1927,29 @@ fn toggle_control(cfg: &mut SuiteConfig, id: ControlId) -> bool {
         ControlId::ElytraHud => cfg.elytra.show_hud = !cfg.elytra.show_hud,
         ControlId::ElytraChatAlerts => cfg.elytra.chat_alerts = !cfg.elytra.chat_alerts,
         ControlId::ElytraThroughWalls => cfg.elytra.through_walls = !cfg.elytra.through_walls,
+        ControlId::NewChunksEnabled => cfg.newchunks.enabled = !cfg.newchunks.enabled,
+        ControlId::NewChunksShowNew => cfg.newchunks.show_new = !cfg.newchunks.show_new,
+        ControlId::NewChunksShowOld => cfg.newchunks.show_old = !cfg.newchunks.show_old,
+        ControlId::NewChunksFollowPlayerY => {
+            cfg.newchunks.follow_player_y = !cfg.newchunks.follow_player_y;
+        }
+        ControlId::NewChunksFill => cfg.newchunks.show_fill = !cfg.newchunks.show_fill,
+        ControlId::NewChunksOutline => cfg.newchunks.show_outline = !cfg.newchunks.show_outline,
+        ControlId::NewChunksThroughWalls => {
+            cfg.newchunks.through_walls = !cfg.newchunks.through_walls;
+        }
         ControlId::BoatFlyEnabled => cfg.boatfly.enabled = !cfg.boatfly.enabled,
         ControlId::BoatFlyHover => cfg.boatfly.hover = !cfg.boatfly.hover,
         ControlId::BoatFlyLockYaw => cfg.boatfly.lock_yaw = !cfg.boatfly.lock_yaw,
         ControlId::BoatFlyAntiKick => cfg.boatfly.anti_kick = !cfg.boatfly.anti_kick,
         ControlId::BoatFlyCancelFall => cfg.boatfly.cancel_fall = !cfg.boatfly.cancel_fall,
+        ControlId::TimerEnabled => cfg.timer.enabled = !cfg.timer.enabled,
+        ControlId::ScaffoldEnabled => cfg.scaffold.enabled = !cfg.scaffold.enabled,
+        ControlId::ScaffoldAutoSwitch => cfg.scaffold.auto_switch = !cfg.scaffold.auto_switch,
+        ControlId::ScaffoldSafeWalk => cfg.scaffold.safe_walk = !cfg.scaffold.safe_walk,
+        ControlId::ScaffoldTower => cfg.scaffold.tower = !cfg.scaffold.tower,
+        ControlId::ScaffoldKeepY => cfg.scaffold.keep_y = !cfg.scaffold.keep_y,
+        ControlId::ScaffoldSwingHand => cfg.scaffold.swing_hand = !cfg.scaffold.swing_hand,
         _ => return false,
     }
     true
@@ -1547,6 +2006,19 @@ fn apply_slider_at_x(cfg: &mut SuiteConfig, id: ControlId, mouse_x: f32, track: 
             .round() as u32;
             if cfg.autofish.min_durability != v {
                 cfg.autofish.min_durability = v;
+                return true;
+            }
+        }
+        ControlId::AutoFishAfkInterval => {
+            let v = snap_step(
+                MIN_AFK_INTERVAL_SECS + ratio * (MAX_AFK_INTERVAL_SECS - MIN_AFK_INTERVAL_SECS),
+                MIN_AFK_INTERVAL_SECS,
+                MAX_AFK_INTERVAL_SECS,
+                AFK_INTERVAL_STEP_SECS,
+            )
+            .round() as u32;
+            if cfg.autofish.afk_interval_secs != v {
+                cfg.autofish.afk_interval_secs = v;
                 return true;
             }
         }
@@ -1622,6 +2094,56 @@ fn apply_slider_at_x(cfg: &mut SuiteConfig, id: ControlId, mouse_x: f32, track: 
                 return true;
             }
         }
+        ControlId::NewChunksRenderY => {
+            let v = snap_step(
+                NEWCHUNKS_MIN_Y + ratio * (NEWCHUNKS_MAX_Y - NEWCHUNKS_MIN_Y),
+                NEWCHUNKS_MIN_Y,
+                NEWCHUNKS_MAX_Y,
+                NEWCHUNKS_Y_STEP,
+            );
+            if (cfg.newchunks.render_y - v).abs() > 1e-4 {
+                cfg.newchunks.render_y = v;
+                return true;
+            }
+        }
+        ControlId::NewChunksRange => {
+            let v = snap_step(
+                NEWCHUNKS_MIN_RANGE + ratio * (NEWCHUNKS_MAX_RANGE - NEWCHUNKS_MIN_RANGE),
+                NEWCHUNKS_MIN_RANGE,
+                NEWCHUNKS_MAX_RANGE,
+                NEWCHUNKS_RANGE_STEP,
+            );
+            if (cfg.newchunks.range - v).abs() > 1e-4 {
+                cfg.newchunks.range = v;
+                return true;
+            }
+        }
+        ControlId::NewChunksFillAlpha => {
+            let v = snap_step(
+                NEWCHUNKS_MIN_FILL_ALPHA
+                    + ratio * (NEWCHUNKS_MAX_FILL_ALPHA - NEWCHUNKS_MIN_FILL_ALPHA),
+                NEWCHUNKS_MIN_FILL_ALPHA,
+                NEWCHUNKS_MAX_FILL_ALPHA,
+                NEWCHUNKS_FILL_ALPHA_STEP,
+            ) as f32;
+            if (cfg.newchunks.fill_alpha - v).abs() > 1e-4 {
+                cfg.newchunks.fill_alpha = v;
+                return true;
+            }
+        }
+        ControlId::NewChunksLineWidth => {
+            let v = snap_step(
+                NEWCHUNKS_MIN_LINE_WIDTH
+                    + ratio * (NEWCHUNKS_MAX_LINE_WIDTH - NEWCHUNKS_MIN_LINE_WIDTH),
+                NEWCHUNKS_MIN_LINE_WIDTH,
+                NEWCHUNKS_MAX_LINE_WIDTH,
+                NEWCHUNKS_LINE_WIDTH_STEP,
+            ) as f32;
+            if (cfg.newchunks.line_width - v).abs() > 1e-4 {
+                cfg.newchunks.line_width = v;
+                return true;
+            }
+        }
         ControlId::BoatFlyHSpeed => {
             let v = snap_step(
                 BOATFLY_MIN_H_SPEED + ratio * (BOATFLY_MAX_H_SPEED - BOATFLY_MIN_H_SPEED),
@@ -1658,6 +2180,31 @@ fn apply_slider_at_x(cfg: &mut SuiteConfig, id: ControlId, mouse_x: f32, track: 
                 return true;
             }
         }
+        ControlId::TimerSpeed => {
+            let v = snap_step(
+                TIMER_MIN_SPEED + ratio * (TIMER_MAX_SPEED - TIMER_MIN_SPEED),
+                TIMER_MIN_SPEED,
+                TIMER_MAX_SPEED,
+                TIMER_SPEED_STEP,
+            );
+            if (cfg.timer.speed - v).abs() > 1e-4 {
+                cfg.timer.speed = v;
+                return true;
+            }
+        }
+        ControlId::ScaffoldPlaceDelay => {
+            let v = snap_step(
+                SCAFFOLD_MIN_DELAY + ratio * (SCAFFOLD_MAX_DELAY - SCAFFOLD_MIN_DELAY),
+                SCAFFOLD_MIN_DELAY,
+                SCAFFOLD_MAX_DELAY,
+                1.0,
+            )
+            .round() as u32;
+            if cfg.scaffold.place_delay != v {
+                cfg.scaffold.place_delay = v;
+                return true;
+            }
+        }
         _ => {}
     }
     false
@@ -1686,6 +2233,14 @@ fn set_color(cfg: &mut SuiteConfig, id: ControlId, rgb: u32) -> bool {
             cfg.elytra.city_color = rgb;
             true
         }
+        ControlId::NewChunksNewColor if cfg.newchunks.new_color != rgb => {
+            cfg.newchunks.new_color = rgb;
+            true
+        }
+        ControlId::NewChunksOldColor if cfg.newchunks.old_color != rgb => {
+            cfg.newchunks.old_color = rgb;
+            true
+        }
         _ => false,
     }
 }
@@ -1704,6 +2259,8 @@ fn apply_color_channel_at_x(
         ControlId::ElytraColor => cfg.elytra.elytra_color,
         ControlId::ElytraShipColor => cfg.elytra.ship_color,
         ControlId::ElytraCityColor => cfg.elytra.city_color,
+        ControlId::NewChunksNewColor => cfg.newchunks.new_color,
+        ControlId::NewChunksOldColor => cfg.newchunks.old_color,
         _ => return false,
     };
     let shift = match ch {
@@ -1718,6 +2275,7 @@ fn apply_color_channel_at_x(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keybinds::{KEY_BOATFLY, KEY_MENU, KEY_NEWCHUNKS};
 
     struct MockCanvas {
         size: [f32; 2],
@@ -1761,19 +2319,32 @@ mod tests {
         }
     }
 
+    fn test_ctx<'a>(kb: &'a SuiteKeybinds) -> PanelContext<'a> {
+        PanelContext {
+            freecam_active: false,
+            keybinds: kb,
+            elytra_seed_status: "Auto (Singleplayer)",
+            newchunks_counts: (7, 12),
+        }
+    }
+
     #[test]
-    fn renders_all_tabs_with_balanced_clips_and_no_gamma_in_xray() {
+    fn renders_all_tabs_with_balanced_clips_categories_and_no_gamma_in_xray() {
         let cfg = SuiteConfig::default();
+        let kb = SuiteKeybinds::default();
+        let ctx = test_ctx(&kb);
         let mut panel = PanelState::default();
         for &tab in &Tab::ALL {
             panel.tab = tab;
             let mut canvas = MockCanvas::new(640.0, 360.0);
-            panel.render(&mut canvas, [0.0, 0.0], &cfg, false);
+            panel.render(&mut canvas, [0.0, 0.0], &cfg, ctx);
             assert_eq!(canvas.clips, 0, "push_clip / pop_clip must stay balanced");
             assert!(canvas.fills > 10);
+            assert!(canvas.texts.iter().any(|t| t == "RENDER"));
+            assert!(canvas.texts.iter().any(|t| t == "MOVEMENT"));
             if tab == Tab::XRay {
-                for row in build_rows(Tab::XRay, &cfg, false) {
-                    if let RowKind::Toggle { label, .. } | RowKind::Slider { label, .. } = row {
+                for row in build_rows(Tab::XRay, &cfg, ctx) {
+                    if let RowKind::Toggle { label, .. } = row {
                         let low = label.to_ascii_lowercase();
                         assert!(
                             !low.contains("fullbright") && !low.contains("gamma"),
@@ -1786,8 +2357,32 @@ mod tests {
     }
 
     #[test]
+    fn renders_live_rebound_keybinds_in_sidebar_rows_and_footer() {
+        let cfg = SuiteConfig::default();
+        let mut kb = SuiteKeybinds::default();
+        kb.set(KEY_MENU, "key.keyboard.f8".to_owned(), 0);
+        kb.set(KEY_BOATFLY, "key.keyboard.z".to_owned(), 0);
+        kb.set(KEY_NEWCHUNKS, "key.keyboard.m".to_owned(), 0);
+        let ctx = test_ctx(&kb);
+
+        let mut panel = PanelState {
+            tab: Tab::BoatFly,
+            ..PanelState::default()
+        };
+        let mut canvas = MockCanvas::new(640.0, 360.0);
+        panel.render(&mut canvas, [0.0, 0.0], &cfg, ctx);
+
+        assert!(canvas.texts.iter().any(|t| t == "F8 / ESC to close"));
+        assert!(canvas.texts.iter().any(|t| t == "Enable Boat Fly [Z]"));
+        assert!(canvas.texts.iter().any(|t| t == "Z"));
+        assert!(canvas.texts.iter().any(|t| t == "M"));
+    }
+
+    #[test]
     fn clicking_tabs_toggles_sliders_and_outside_backdrop_works() {
         let mut cfg = SuiteConfig::default();
+        let kb = SuiteKeybinds::default();
+        let ctx = test_ctx(&kb);
         let mut panel = PanelState::default();
         panel.last_screen_size = [640.0, 360.0];
         let rects = PanelRects::compute(panel.last_screen_size);
@@ -1795,7 +2390,7 @@ mod tests {
         // Click Gamma tab toggle (first row in default Gamma tab)
         let cx = rects.content[0] + CONTENT_PAD + 20.0;
         let view_y = rects.content[1] + 8.0 + 29.0;
-        let act = panel.mouse_pressed([cx, view_y + 10.0], 0, &mut cfg, false);
+        let act = panel.mouse_pressed([cx, view_y + 10.0], 0, &mut cfg, ctx);
         assert!(act.config_changed);
         assert!(cfg.gamma.enabled);
 
@@ -1805,51 +2400,77 @@ mod tests {
             [rects.content[0] + CONTENT_PAD + 10.0, slider_y],
             0,
             &mut cfg,
-            false,
+            ctx,
         );
         assert!(act.config_changed);
         assert_eq!(cfg.gamma.level, 1.0);
         let act = panel.mouse_dragged(
             [rects.content[0] + rects.content[2] - 10.0, slider_y],
             &mut cfg,
-            false,
+            ctx,
         );
         assert!(act.config_changed);
         assert_eq!(cfg.gamma.level, 15.0);
         panel.mouse_released();
 
-        // Switch to Elytra Finder tab via sidebar click (index 8)
-        let elytra_tab = rects.tab_rect(8);
+        // Switch to Elytra Finder tab via sidebar click
+        let elytra_tab = rects.tab_rect(Tab::Elytra, 0.0);
         panel.mouse_pressed(
             [elytra_tab[0] + 10.0, elytra_tab[1] + 10.0],
             0,
             &mut cfg,
-            false,
+            ctx,
         );
         assert_eq!(panel.tab, Tab::Elytra);
 
         // Toggle Elytra Finder on
-        let act = panel.mouse_pressed([cx, view_y + 10.0], 0, &mut cfg, false);
+        let act = panel.mouse_pressed([cx, view_y + 10.0], 0, &mut cfg, ctx);
         assert!(act.config_changed);
         assert!(cfg.elytra.enabled);
 
-        // Switch to Boat Fly tab via sidebar click (index 9)
-        let boat_tab = rects.tab_rect(9);
+        // Switch to NewChunks tab via sidebar click
+        let nc_tab = rects.tab_rect(Tab::NewChunks, 0.0);
+        panel.mouse_pressed([nc_tab[0] + 10.0, nc_tab[1] + 10.0], 0, &mut cfg, ctx);
+        assert_eq!(panel.tab, Tab::NewChunks);
+
+        // Toggle NewChunks on
+        let act = panel.mouse_pressed([cx, view_y + 10.0], 0, &mut cfg, ctx);
+        assert!(act.config_changed);
+        assert!(cfg.newchunks.enabled);
+
+        // Switch to Timer tab (under MOVEMENT) via sidebar click
+        let timer_tab = rects.tab_rect(Tab::Timer, 0.0);
         panel.mouse_pressed(
-            [boat_tab[0] + 10.0, boat_tab[1] + 10.0],
+            [timer_tab[0] + 10.0, timer_tab[1] + 10.0],
             0,
             &mut cfg,
-            false,
+            ctx,
         );
+        assert_eq!(panel.tab, Tab::Timer);
+        let act = panel.mouse_pressed([cx, view_y + 10.0], 0, &mut cfg, ctx);
+        assert!(act.config_changed);
+        assert!(cfg.timer.enabled);
+
+        // Switch to Scaffold tab (under MOVEMENT) via sidebar click
+        let scaf_tab = rects.tab_rect(Tab::Scaffold, 0.0);
+        panel.mouse_pressed([scaf_tab[0] + 10.0, scaf_tab[1] + 10.0], 0, &mut cfg, ctx);
+        assert_eq!(panel.tab, Tab::Scaffold);
+        let act = panel.mouse_pressed([cx, view_y + 10.0], 0, &mut cfg, ctx);
+        assert!(act.config_changed);
+        assert!(cfg.scaffold.enabled);
+
+        // Switch to Boat Fly tab (under MOVEMENT) via sidebar click
+        let boat_tab = rects.tab_rect(Tab::BoatFly, 0.0);
+        panel.mouse_pressed([boat_tab[0] + 10.0, boat_tab[1] + 10.0], 0, &mut cfg, ctx);
         assert_eq!(panel.tab, Tab::BoatFly);
 
         // Toggle Boat Fly on
-        let act = panel.mouse_pressed([cx, view_y + 10.0], 0, &mut cfg, false);
+        let act = panel.mouse_pressed([cx, view_y + 10.0], 0, &mut cfg, ctx);
         assert!(act.config_changed);
         assert!(cfg.boatfly.enabled);
 
         // Clicking outside closes the panel
-        let act = panel.mouse_pressed([2.0, 2.0], 0, &mut cfg, false);
+        let act = panel.mouse_pressed([2.0, 2.0], 0, &mut cfg, ctx);
         assert!(act.close_panel);
     }
 }

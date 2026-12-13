@@ -184,6 +184,8 @@ impl NoFogSettings {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EspSettings {
     pub enabled: bool,
+    /// Native glowing silhouette outlines around players (visible through walls via `entity_outline`).
+    pub show_outline: bool,
     pub show_box: bool,
     pub show_fill: bool,
     pub show_tracers: bool,
@@ -201,12 +203,13 @@ impl Default for EspSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            show_box: true,
-            show_fill: true,
+            show_outline: true,
+            show_box: false,
+            show_fill: false,
             show_tracers: false,
             through_walls: true,
             force_nametags: true,
-            show_self: false,
+            show_self: true,
             range: ESP_DEFAULT_RANGE,
             line_width: ESP_DEFAULT_LINE_WIDTH as f32,
             fill_alpha: ESP_DEFAULT_FILL_ALPHA as f32,

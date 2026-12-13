@@ -1,4 +1,4 @@
-# Horizon Suite (`horizon_suite`) — v1.3.0
+# Horizon Suite (`horizon_suite`) — v1.5.0
 
 All-in-one client-side native utility and render suite for **Horizon Nightly 2026-11-22 (`f1bb66f`, game `26.3`, API `0.2`)**.
 
@@ -8,25 +8,42 @@ Marked `side = "client"` — works in both **singleplayer** and **multiplayer** 
 
 ## Config Panel & Persistent Settings
 
-- Press **`Right Shift`** in-game (rebindable under **Options → Controls → Horizon Suite → Open Config Panel**) to open the tabbed **Horizon Suite Panel** with live toggles, sliders, color presets, and `Save` / `Reload` / `Reset` buttons.
+- Press your configured menu key (default **`Right Shift`**, rebindable under **Options → Controls → Horizon Suite → Open Config Panel**) to open the categorized **Horizon Suite Panel** (**General**, **RENDER**, **MOVEMENT**, and **INTERACTION** sections).
+- All sidebar badges, toggle labels, General key summaries, and the footer close hint update **live** whenever you rebind any key in Minecraft's Controls menu.
 - Settings are automatically saved to and loaded from **`<game_folder>/config/horizon_suite.toml`** (on macOS: `~/Library/Application Support/horizon/config/horizon_suite.toml`).
 
 ---
 
 ## Modules & Default Keybinds
 
+### General
 | Module | Default Key | Highlights |
 |---|---|---|
-| **Config Panel** | `Right Shift` | Tabbed dark-glass in-game GUI for live configuration and TOML save/reload/reset. |
-| **Freecam** | `U` | Detached flying camera (`WASD`, `Space` up, `Left Shift` down, `Left Ctrl` `2x` boost, mouse-wheel speed scaling) with toggleable noclip. |
-| **AutoFish** | `K` | Splash-sound + bobber-motion bite detection, auto-recast, configurable reel/recast tick delays, and rod durability protection. |
-| **X-Ray** | `X` | Chunk-mesher block hiding with live category filters (valuable ores, common ores, spawners, containers, portals, fluids, redstone, structures) — completely independent of Gamma. |
-| **Bridging** | `B` | Client-side reach-around block placement over edges (vanilla `use_item_on` + `swing` packets for multiplayer servers, plus singleplayer fallback and unit-cell obstruction checks). |
+| **Config Panel** | `Right Shift` | Categorized dark-glass in-game GUI (**Render** / **Movement** / **Interaction**) with live keybind sync, toggles, sliders, color presets, and `Save` / `Reload` / `Reset` buttons. |
+
+### Render
+| Module | Default Key | Highlights |
+|---|---|---|
+| **X-Ray** | `X` | Lock-free O(1) full-registry chunk-mesher filter with automatic Distant Terrain / LOD suppression (no unfiltered far blocks or LOD lag), live category toggles, and Sculk Shrieker detection — independent of Gamma. |
 | **Gamma** | `G` | Fullbright lightmap override and configurable brightness multiplier (`1.0x`–`15.0x`) for singleplayer and multiplayer without touching `options.txt`. |
 | **NoFog** | `N` | Independent fog removal toggles for atmospheric/distance, underwater, lava, and powder snow fog. |
-| **Player ESP** | `J` | 3D wireframe boxes, translucent fills, crosshair tracers, see-through-walls toggle, forced name tags, sneaking highlight color, customizable RGB colors, range (`16`–`256`), line width, fill alpha, and `Show Self`. |
-| **Elytra Finder** | `Y` | Live End Ship / Elytra item frame / End City chunk & entity scanner (no seed required), optional vanilla seed-based End City grid prediction beyond render distance, 3D boxes, sky beacons, tracers, top-left HUD compass radar, and chat discovery alerts. |
+| **Player ESP** | `J` | Native glowing player silhouette outlines (`entity_outline`), self-view enabled by default (`Show Self` in F5 / Freecam), forced name tags, sneaking highlight color, optional boxes/fills/tracers, and range (`16`–`256`). |
+| **Elytra Finder** | `Y` | Long-range (`128`–`5000` blk, default `2048`) End Ship / Elytra item frame / End City scanner, automatic singleplayer integrated-server seed prediction (+ optional manual MP `seed`), far-clip projected 3D beacons/boxes/tracers, top-left HUD compass radar, and chat discovery alerts. |
+| **NewChunks** | `H` | Highlights newly generated chunks (live flowing water/lava `BlockUpdate` / `SectionBlocksUpdate`) vs previously visited chunks (pre-existing flowing fluids in loaded chunks) with configurable Y plane, range (`64`–`1024`), fill opacity, outline width, and RGB colors. |
+
+### Movement
+| Module | Default Key | Highlights |
+|---|---|---|
+| **Timer** | `Z` | Client-side game tick speed multiplier (`0.10x`–`5.00x`, `2.0`–`100.0` TPS) via `Hooks::tick_target_millis`. |
+| **Scaffold** | `O` | Automatic block placement beneath your feet while moving, diagonal bridging, or towering (`Space`), with hotbar auto-switch, Safe Walk edge-sneak, Keep-Y height lock, hand swing, and placement cooldown. |
 | **Boat Fly** | `V` | Smooth 3D flight while riding boats (`WASD` move, `Space` ascend, `Left Ctrl` descend, `Left Shift` dismount), configurable horizontal (`0.10`–`4.00 b/t`) and vertical (`0.05`–`2.00 b/t`) speeds, hover/glide modes, camera yaw lock, multiplayer anti-kick, and zero fall damage. |
+| **Freecam** | `U` | Detached flying camera (`WASD`, `Space` up, `Left Shift` down, `Left Ctrl` `2x` boost, mouse-wheel speed scaling) with toggleable noclip. |
+
+### Interaction
+| Module | Default Key | Highlights |
+|---|---|---|
+| **AutoFish** | `K` | Splash-sound + bobber-motion bite detection, auto-recast, configurable reel/recast tick delays, rod durability protection, and **Anti-AFK** (subtle, zero-drift symmetric left/right micro-strafes on a configurable `10`–`120s` interval). |
+| **Bridging** | `B` | Client-side reach-around block placement over edges (vanilla `use_item_on` + `swing` packets for multiplayer servers, plus singleplayer fallback and unit-cell obstruction checks). |
 
 ---
 
@@ -48,6 +65,8 @@ recast_delay = 15
 protect_rod = true
 min_durability = 5
 detect_motion = true
+anti_afk = true
+afk_interval = 25
 
 [xray]
 enabled = false
@@ -77,12 +96,13 @@ powder_snow = true
 
 [esp]
 enabled = false
-box = true
-fill = true
+outline = true
+box = false
+fill = false
 tracers = false
 through_walls = true
 nametags = true
-show_self = false
+show_self = true
 range = 128.0
 line_width = 2.00
 fill_alpha = 0.20
@@ -102,12 +122,27 @@ tracers = true
 hud = true
 chat_alerts = true
 through_walls = true
-range = 512.0
+range = 2048.0
 line_width = 2.50
 elytra_color = "#00F5FF"
 ship_color = "#FFAA00"
 city_color = "#D946EF"
 seed = ""
+
+[new_chunks]
+enabled = false
+show_new = true
+show_old = false
+follow_player_y = true
+render_y = 0.0
+fill = true
+outline = true
+through_walls = true
+range = 256.0
+fill_alpha = 0.22
+line_width = 2.00
+new_color = "#FF4444"
+old_color = "#38BDF8"
 
 [boat_fly]
 enabled = false
@@ -118,6 +153,19 @@ glide_speed = 0.02
 lock_yaw = true
 anti_kick = true
 cancel_fall = true
+
+[timer]
+enabled = false
+speed = 1.00
+
+[scaffold]
+enabled = false
+auto_switch = true
+safe_walk = true
+tower = true
+keep_y = false
+swing_hand = true
+place_delay = 0
 ```
 
 ---

@@ -1,6 +1,6 @@
 # Horizon Sandbox — Horizon Suite (`horizon_suite`)
 
-A collection of client-side Rust native mods for **Horizon** (Minecraft `26.3`), centered on **Horizon Suite `v1.3.0`** — an all-in-one utility and render mod with an in-game tabbed configuration panel and persistent TOML settings.
+A collection of client-side Rust native mods for **Horizon** (Minecraft `26.3`), centered on **Horizon Suite `v1.5.0`** — an all-in-one utility and render mod with a categorized (**Render** / **Movement** / **Interaction**) in-game configuration panel, live keybind sync, and persistent TOML settings.
 
 > **Compatibility**: Built for **Horizon Nightly 2026-11-22** (`f1bb66f353cf67f2aa4665293fc75c8d91186fc7`, game `26.3`, mod API `0.2`). Marked `side = "client"` so it works in both **singleplayer** and **multiplayer** without requiring server-side installation.
 
@@ -10,22 +10,26 @@ A collection of client-side Rust native mods for **Horizon** (Minecraft `26.3`),
 
 ```text
 horizon-sandbox/
-├── horizon-suite-f1bb66f/      # Active unified mod: Horizon Suite v1.3.0 (recommended)
+├── horizon-suite-f1bb66f/      # Active unified mod: Horizon Suite v1.5.0 (recommended)
 │   ├── horizon-mod.toml        # Mod manifest, native bridges, and mixins
 │   ├── Cargo.toml / Cargo.lock # Rust crate configuration
 │   ├── assets/                 # Localization (en_us.json keybind names)
 │   └── src/
 │       ├── lib.rs              # Horizon Hooks registration & runtime integration
-│       ├── panel.rs            # Right-Shift tabbed in-game config panel
+│       ├── panel.rs            # Categorized Render / Movement / Interaction config panel
+│       ├── keybinds.rs         # Live keybind sync & key formatting from Horizon settings
 │       ├── config.rs           # TOML persistence (<game_folder>/config/horizon_suite.toml)
-│       ├── freecam.rs          # Freecam movement & camera engine
-│       ├── autofish.rs         # AutoFish bite detection & rod safety controller
-│       ├── xray.rs             # X-Ray block classification & visibility filters
-│       ├── bridging/           # Reach-around edge block placement (SP & MP)
-│       ├── render.rs           # Gamma (fullbright), NoFog, and 3D Player ESP logic
-│       ├── elytra.rs           # End Ship / Elytra / End City scanner & seed predictor
+│       ├── xray.rs             # Lock-free X-Ray block classification & visibility filters
+│       ├── render.rs           # Gamma (fullbright), NoFog, and Outline Player ESP logic
+│       ├── elytra.rs           # Long-range End Ship / Elytra / End City scanner & seed predictor
+│       ├── newchunks.rs        # NewChunks flowing-fluid tracker & chunk highlight engine
+│       ├── timer.rs            # Client game tick speed multiplier
+│       ├── scaffold.rs         # Automatic block-under-feet placement, safe-walk & tower engine
 │       ├── boatfly.rs          # 3D Boat Fly physics & multiplayer anti-kick controller
-│       └── mixins/             # Native mixins (turn, fullbright/scanner, boatfly)
+│       ├── freecam.rs          # Freecam movement & camera engine
+│       ├── autofish.rs         # AutoFish bite detection, rod safety & Anti-AFK controller
+│       ├── bridging/           # Reach-around edge block placement (SP & MP)
+│       └── mixins/             # Native mixins (turn, fullbright, boatfly, newchunks, xray_lod, xray_visibility)
 ├── legacy/                     # Earlier standalone single-feature mods (archived)
 │   ├── freecam-f1bb66f/
 │   ├── autofish-f1bb66f/
@@ -36,175 +40,29 @@ horizon-sandbox/
 
 ---
 
-## Included Modules & Keybinds
+## Included Modules & Default Keybinds
 
-All keybinds are registered under **Options → Controls → Horizon Suite** and can be rebound freely.
+All keybinds are registered under **Options → Controls → Horizon Suite** and can be rebound freely. The in-game panel automatically syncs and displays your **live** bound keys across the sidebar, toggles, General summary, and footer close hint.
 
-| Module | Default Key | Summary |
-|---|---|---|
-| **Config Panel** | `Right Shift` | Opens the dark-glass tabbed configuration UI with toggles, sliders, color presets, and `Save` / `Reload` / `Reset` controls. |
-| **Freecam** | `U` | Detached flying camera (`WASD`, `Space` up, `Left Shift` down, `Left Ctrl` sprint boost, mouse wheel speed adjustment) with toggleable noclip. |
-| **AutoFish** | `K` | Automatic bite detection (splash sound + bobber motion), configurable reel/recast delays, auto-recast, and rod durability protection. |
-| **X-Ray** | `X` | Chunk-mesher block hiding with live per-category filters (valuable ores, common ores, spawners, containers, portals, fluids, redstone, structures). Completely independent of Gamma. |
-| **Bridging** | `B` | Client-side reach-around block placement over block edges in both multiplayer (vanilla `use_item_on` + `swing` packets) and singleplayer. |
-| **Gamma** | `G` | Fullbright lightmap override and configurable brightness multiplier (`1.0x`–`15.0x`) that works in singleplayer and multiplayer without modifying `options.txt`. |
-| **NoFog** | `N` | Independent fog removal toggles for atmospheric/distance, underwater, lava, and powder snow fog. |
-| **Player ESP** | `J` | 3D wireframe bounding boxes, translucent fills, crosshair tracers, see-through-walls toggle, forced name tags, sneaking highlight color, customizable RGB colors, range, line width, fill opacity, and `Show Self`. |
-| **Elytra Finder** | `Y` | Live End Ship / Elytra item frame / End City scanner across loaded chunks (no seed required) plus optional vanilla seed-based End City grid prediction beyond render distance, 3D boxes, sky beacons, tracers, top-left HUD compass radar, and chat discovery alerts. |
-| **Boat Fly** | `V` | Smooth 3D flight while riding boats (`WASD` move, `Space` ascend, `Left Ctrl` descend, `Left Shift` dismount) with configurable speeds, hover/glide modes, camera yaw lock, multiplayer anti-kick, and zero fall damage. |
-
----
-
-## Feature Details
-
-### Config Panel & File Persistence
-- Press **`Right Shift`** in-game to open the **Horizon Suite Panel** (10 tabs: *General*, *Freecam*, *AutoFish*, *X-Ray*, *Bridging*, *Gamma*, *NoFog*, *Player ESP*, *Elytra*, *Boat Fly*).
-- Changes apply live and save automatically to:
-  ```text
-  <game_folder>/config/horizon_suite.toml
-  ```
-  On macOS with the default Horizon instance: `~/Library/Application Support/horizon/config/horizon_suite.toml`.
-- Includes **`Save`**, **`Reload`** (re-reads edits made externally to `horizon_suite.toml`), and **`Reset`** (restores defaults) buttons.
-
-### Freecam (`U`)
-- Detaches the camera from the player body while suppressing player movement and turning.
-- **Controls**: `W/A/S/D` move, `Space` up, `Left Shift` down, `Left Ctrl` `2x` speed boost, mouse wheel scales speed smoothly.
-- **Settings**: `noclip` (default `true`), `speed` (`0.05`–`8.00`, default `1.00`).
-
-### AutoFish (`K`)
-- Combines bobber splash sound cues and downward bobber velocity/displacement motion detection (`detect_motion`, default `true`).
-- Automatically reels in on bite and recasts after configurable tick delays.
-- **Rod protection** (`protect_rod`, default `true`) stops fishing once remaining rod durability drops to or below `min_durability` (`1`–`20`, default `5`).
-
-### X-Ray (`X`)
-- Hooks chunk meshing via `BlockRenderVisibilityEvent` so hidden blocks never emit faces and automatically refreshes loaded chunks when toggled or when filters change.
-- **Categories**: `valuable_ores`, `common_ores`, `spawners`, `containers`, `portals` (on by default), plus `fluids`, `redstone`, `structures` (off by default).
-- Independent of Gamma — toggling X-Ray never alters your Gamma or fullbright state.
-
-### Bridging (`B`)
-- Enables reach-around block placement beneath or ahead of the block you are standing on without sneaking over the edge.
-- Works on multiplayer servers (sending standard vanilla placement and hand-swing packets) and in singleplayer, with accurate unit-cell entity obstruction checks.
-
-### Gamma (`G`)
-- Injects right after `Game::hold_fullbright` to apply true lightmap fullbright (`fullbright = true`) or a custom brightness multiplier (`1.0x`–`15.0x`, default `15.0x`) without ever mutating `options.txt`.
-- Restores your original brightness cleanly whenever disabled or leaving a world.
-
-### NoFog (`N`)
-- Uses `Hooks::render_fog` to push fog planes out (`1_000_000`–`2_000_000`) independently for `atmospheric`, `water`, `lava`, and `powder_snow` fog.
-
-### Player ESP (`J`)
-- Renders 3D wireframe bounding boxes, translucent box fills, and crosshair tracers for nearby players, with optional forced name tags and `WorldDepth::ThroughWalls` vs depth-tested rendering.
-- Configurable `range` (`16`–`256` blocks, default `128`), `line_width` (`1.0`–`6.0`, default `2.0`), `fill_alpha` (`0.00`–`1.00`, default `0.20`), `color` (`#FF5555`), `sneak_color` (`#FFAA00`), and `show_self`.
-
-### Elytra Dungeon Finder (`Y`)
-- **Live chunk & entity scanner** (works in singleplayer and multiplayer with no seed): detects confirmed **Elytra item frames**, **End Ships** (Dragon Heads / Brewing Stands), and **End Cities** (Purpur clusters) using an L1-cache-friendly block state tag table.
-- **Optional seed prediction**: auto-reads singleplayer `level.seed` (or uses an optional manual `seed` in `[elytra_finder]` for multiplayer) to project vanilla `minecraft:end_cities` candidate locations beyond render distance.
-- **Visuals & alerts**: 3D boxes, tall sky beacons, crosshair tracers, top-left HUD compass radar showing nearest targets with bearing arrows and distances, and chat discovery alerts.
-
-### Boat Fly (`V`)
-- Hooks `Game::tick_boat` right before `b.take_movement` / `entities_resolve`, keeping real block/world-border collisions, smooth seat interpolation, and automatic multiplayer `MoveVehicleRequest` packets intact.
-- **Controls**: `WASD` fly, `Space` ascend, `Left Ctrl` descend, `Left Shift` dismount safely.
-- **Settings**: `horizontal_speed` (`0.10`–`4.00 b/t`, default `0.90`), `vertical_speed` (`0.05`–`2.00 b/t`, default `0.45`), `hover` (zero gravity, default `true`), `glide_speed` (`0.00`–`0.25 b/t`, default `0.02`), `lock_yaw` (360° camera-aligned WASD flight, default `true`), `anti_kick` (periodic `-0.04 b/t` nudge every 25 airborne ticks, default `true`), and `cancel_fall` (zeros `fall_distance`, default `true`).
-
----
-
-## Configuration File (`config/horizon_suite.toml`)
-
-```toml
-[general]
-chat_feedback = true
-
-[freecam]
-noclip = true
-speed = 1.00
-
-[autofish]
-enabled = true
-recast = true
-reel_delay = 2
-recast_delay = 15
-protect_rod = true
-min_durability = 5
-detect_motion = true
-
-[xray]
-enabled = false
-valuable_ores = true
-common_ores = true
-spawners = true
-containers = true
-portals = true
-fluids = false
-redstone = false
-structures = false
-
-[bridging]
-enabled = true
-
-[gamma]
-enabled = false
-fullbright = true
-level = 15.00
-
-[nofog]
-enabled = false
-atmospheric = true
-water = true
-lava = true
-powder_snow = true
-
-[esp]
-enabled = false
-box = true
-fill = true
-tracers = false
-through_walls = true
-nametags = true
-show_self = false
-range = 128.0
-line_width = 2.00
-fill_alpha = 0.20
-color = "#FF5555"
-sneak_color = "#FFAA00"
-
-[elytra_finder]
-enabled = false
-end_only = true
-show_elytra = true
-show_ships = true
-show_cities = true
-show_predicted = true
-box = true
-beacon = true
-tracers = true
-hud = true
-chat_alerts = true
-through_walls = true
-range = 512.0
-line_width = 2.50
-elytra_color = "#00F5FF"
-ship_color = "#FFAA00"
-city_color = "#D946EF"
-seed = ""
-
-[boat_fly]
-enabled = false
-horizontal_speed = 0.90
-vertical_speed = 0.45
-hover = true
-glide_speed = 0.02
-lock_yaw = true
-anti_kick = true
-cancel_fall = true
-```
+| Category | Module | Default Key | Summary |
+|---|---|---|---|
+| **General** | **Config Panel** | `Right Shift` | Opens the categorized dark-glass configuration UI with toggles, sliders, color presets, and `Save` / `Reload` / `Reset` controls. |
+| **Render** | **X-Ray** | `X` | Lock-free O(1) full-registry chunk-mesher block hiding with automatic LOD suppression (no unfiltered far blocks or LOD lag), live category filters, and Sculk Shrieker detection. Independent of Gamma. |
+| **Render** | **Gamma** | `G` | Fullbright lightmap override and configurable brightness multiplier (`1.0x`–`15.0x`) that works in singleplayer and multiplayer without modifying `options.txt`. |
+| **Render** | **NoFog** | `N` | Independent fog removal toggles for atmospheric/distance, underwater, lava, and powder snow fog. |
+| **Render** | **Player ESP** | `J` | Native glowing player silhouette outlines (`entity_outline`) with self-view enabled by default (`Show Self` in F5 / Freecam), forced name tags, sneaking color, and optional boxes/fills/tracers. |
+| **Render** | **Elytra Finder** | `Y` | Long-range (`128`–`5000` blk, default `2048`) End Ship / Elytra / End City scanner with automatic singleplayer integrated-server seed prediction, far-clip projected 3D beacons/boxes/tracers, HUD compass radar, and chat discovery alerts. |
+| **Render** | **NewChunks** | `H` | Highlights newly generated chunks (live flowing water/lava block updates) vs previously visited chunks (pre-existing flowing fluids in chunk sections) with configurable Y level, range, opacity, outline, and colors. |
+| **Movement** | **Timer** | `Z` | Adjusts client tick speed (`0.10x`–`5.00x`, `2.0`–`100.0` TPS) via Horizon's `tick_target_millis` hook. |
+| **Movement** | **Scaffold** | `O` | Automatically places solid building blocks beneath your feet while moving, bridging diagonally, or towering (`Space`), with hotbar auto-switch, Safe Walk edge-sneak, Keep-Y height lock, and place delay. |
+| **Movement** | **Boat Fly** | `V` | Smooth 3D flight while riding boats (`WASD` move, `Space` ascend, `Left Ctrl` descend, `Left Shift` dismount) with configurable speeds, hover/glide modes, camera yaw lock, multiplayer anti-kick, and zero fall damage. |
+| **Movement** | **Freecam** | `U` | Detached flying camera (`WASD`, `Space` up, `Left Shift` down, `Left Ctrl` sprint boost, mouse wheel speed adjustment) with toggleable noclip. |
+| **Interaction** | **AutoFish** | `K` | Automatic bite detection (splash sound + bobber motion), configurable reel/recast delays, auto-recast, rod durability protection, and **Anti-AFK** subtle symmetric left/right micro-strafing. |
+| **Interaction** | **Bridging** | `B` | Client-side reach-around block placement over block edges in both multiplayer (vanilla `use_item_on` + `swing` packets) and singleplayer. |
 
 ---
 
 ## Building, Testing & Installing (macOS)
-
-### Prerequisites
-- **Horizon Launcher** (`/Applications/Horizon.app/Contents/MacOS/horizon-launcher`) with a Horizon `f1bb66f` (`26.3`) instance configured.
-- Rust toolchain (only needed if running standalone unit tests with `cargo test`).
 
 ### 1. Package & Install `horizon_suite.hmod`
 
@@ -237,11 +95,11 @@ cp target/horizon-mod/horizon_suite.hmod \
 
 ### 3. Running Unit Tests
 
-The pure-Rust modules (`freecam`, `autofish`, `xray`, `bridging`, `render`, `elytra`, `boatfly`, `config`, `panel`) include **48 unit tests**. Because `Cargo.toml` references Horizon's SDK path `.horizon/sdk/api`, symlink it temporarily when running `cargo test --lib` (and re-run `horizon-launcher native-lock --update-lock .` before repacking):
+The pure-Rust modules include **66 unit tests** covering `freecam`, `autofish`, `xray`, `bridging`, `render`, `elytra`, `newchunks`, `boatfly`, `timer`, `scaffold`, `keybinds`, `config`, and `panel`:
 
 ```bash
 mkdir -p .horizon/sdk
-ln -s "$HOME/Library/Application Support/horizon-launcher/native/source/f1bb66f353cf67f2aa4665293fc75c8d91186fc7/crates/mod-api" .horizon/sdk/api
+ln -s "$HOME/Library/Application Support/horizon-launcher/native/source/f1bb66f353cf67f2aa4665293fc75c8d91186fc7" .horizon/sdk/api
 cargo test --lib
 rm -rf .horizon
 /Applications/Horizon.app/Contents/MacOS/horizon-launcher native-lock --update-lock .
@@ -251,13 +109,16 @@ rm -rf .horizon
 
 ## Native Mixins & Bridges
 
-`horizon_suite` uses three targeted client-side mixins declared in [`horizon-suite-f1bb66f/horizon-mod.toml`](horizon-suite-f1bb66f/horizon-mod.toml):
+`horizon_suite` uses six targeted client-side mixins declared in [`horizon-suite-f1bb66f/horizon-mod.toml`](horizon-suite-f1bb66f/horizon-mod.toml):
 
 | Mixin ID | Target | Kind | Purpose |
 |---|---|---|---|
 | `turn` | `horizon_client::game::perspective::Game<'_>::turn_player` | `HEAD` (cancellable) | Routes mouse look into Freecam when active. |
-| `fullbright` | `horizon_client::game::render_tick::Game::tick_frame_visuals` | `AFTER_CALL` (`self.hold_fullbright`) | Applies standalone Gamma/fullbright override and drives Elytra Finder chunk & entity scanning. |
+| `fullbright` | `horizon_client::game::render_tick::Game::tick_frame_visuals` | `AFTER_CALL` (`self.hold_fullbright`) | Applies standalone Gamma/fullbright, syncs live keybinds & camera far plane, probes integrated server seed, and drives Elytra & NewChunks scans. |
 | `boatfly` | `horizon_client::game::boats::Game::tick_boat` | `BEFORE_CALL` (`b.take_movement`) | Overrides controlled boat velocity/yaw/fall distance before collision resolution and multiplayer packet sync. |
+| `newchunks` | `horizon_client::game::remote::Game::server_block` | `HEAD` | Detects live server flowing-fluid (`water`/`lava` `level 1..=15`) block updates to mark newly generated chunks. |
+| `xray_lod` | `horizon_client::game::render_settings::Game::far_terrain_choice` | `HEAD` (cancellable) | Suppresses unfiltered Horizon Distant Terrain / LOD rendering and LOD background workers while X-Ray is enabled. |
+| `xray_visibility` | `horizon_client::game::native_hooks::block_render_visibility::Game::native_block_render_visibility` | `HEAD` | Lock-free O(1) cached full-registry block state visibility filter (hides all non-whitelisted blocks, eliminates stray geometry lag). |
 
 ---
 
