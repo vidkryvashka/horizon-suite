@@ -1,9 +1,9 @@
 [package]
 name = "mod-horizon-suite"
-version = "1.5.0"
+version = "1.6.0"
 edition = "2024"
 license = "MIT"
-description = "All-in-one Horizon native utility & render suite (categorized Render/Movement/Interaction panel with live keybinds, X-Ray, Gamma, NoFog, Outline Player ESP, long-range Elytra Finder, NewChunks, Timer, Scaffold, Boat Fly, Freecam, AutoFish Anti-AFK, Bridging)"
+description = "All-in-one Horizon native utility & render suite (categorized Render/Movement/Interaction panel with live keybinds, X-Ray, Gamma, NoFog, Outline Player ESP, Block ESP, long-range Elytra Finder, NewChunks, Timer, Scaffold, Boat Fly, Freecam, AutoFish Anti-AFK, Bridging)"
 publish = false
 
 [lib]

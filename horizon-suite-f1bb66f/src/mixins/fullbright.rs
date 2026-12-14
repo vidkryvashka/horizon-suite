@@ -92,6 +92,7 @@ fn fullbright(game: &mut Game<'_>) {
 
     let do_elytra = mod_horizon_suite::take_elytra_scan_request();
     let do_newchunks = mod_horizon_suite::take_newchunks_scan_request();
+    let do_block_esp = mod_horizon_suite::take_block_esp_scan_request();
 
     if do_elytra {
         use mod_horizon_suite::{
@@ -321,6 +322,98 @@ fn fullbright(game: &mut Game<'_>) {
                 submit_newchunks_scan(NewChunksBatch {
                     dimension: dim_id.to_owned(),
                     initial_chunks,
+                });
+            }
+        }
+    }
+
+    if do_block_esp {
+        use mod_horizon_suite::{
+            BLOCK_ESP_TAG_NONE, BlockEspBatch, ChunkBlockEspScan, block_esp_chunk_stamps,
+            block_esp_classify_block, submit_block_esp_scan,
+        };
+
+        static BLOCK_ESP_TABLE: std::sync::Mutex<Option<(usize, Vec<u8>)>> =
+            std::sync::Mutex::new(None);
+        let dim_id = game.__horizon_mixins_horizon_suite_dim().id();
+        let registry = game.__horizon_mixins_horizon_suite_pack().assets.registry;
+        let reg_ptr = registry as *const _ as usize;
+
+        if let Ok(mut guard) = BLOCK_ESP_TABLE.lock() {
+            let rebuild = match guard.as_ref() {
+                Some((ptr, vec)) => *ptr != reg_ptr || vec.len() != registry.len(),
+                None => true,
+            };
+            if rebuild {
+                let len = registry.len();
+                let mut table = vec![BLOCK_ESP_TAG_NONE; len];
+                for (idx, slot) in table.iter_mut().enumerate() {
+                    if let Some(st) =
+                        registry.state(horizon_world::registry::BlockStateId(idx as u32))
+                    {
+                        *slot = block_esp_classify_block(&st.name);
+                    }
+                }
+                *guard = Some((reg_ptr, table));
+            }
+            if let Some((_, tags)) = guard.as_ref() {
+                let tag_of = |sid: u32| -> u8 {
+                    tags.get(sid as usize).copied().unwrap_or(BLOCK_ESP_TAG_NONE)
+                };
+                let cached = block_esp_chunk_stamps();
+                let world_chunks = &game.__horizon_mixins_horizon_suite_world().chunks;
+                let mut loaded_chunks = Vec::with_capacity(world_chunks.len());
+                let mut scanned_chunks = Vec::new();
+                let mut buf = [0u32; 4096];
+
+                for (&(cx, cz), chunk) in world_chunks {
+                    loaded_chunks.push((cx, cz));
+                    let stamp = std::sync::Arc::as_ptr(chunk) as usize;
+                    if cached.get(&(cx, cz)).copied() == Some(stamp) {
+                        continue;
+                    }
+
+                    let mut blocks = Vec::new();
+                    let min_y = chunk.min_y();
+                    let world_x0 = cx * 16;
+                    let world_z0 = cz * 16;
+
+                    for (sec_idx, section) in chunk.sections.iter().enumerate() {
+                        if let Some(pal) = section.blocks.palette() {
+                            if !pal.iter().any(|&sid| tag_of(sid) != BLOCK_ESP_TAG_NONE) {
+                                continue;
+                            }
+                        } else if !section.blocks.is_global()
+                            && tag_of(section.get(0)) == BLOCK_ESP_TAG_NONE
+                        {
+                            continue;
+                        }
+
+                        section.unpack(&mut buf);
+                        let base_y = min_y + (sec_idx as i32) * 16;
+                        for (i, &state_id) in buf.iter().enumerate() {
+                            let tag = tag_of(state_id);
+                            if tag == BLOCK_ESP_TAG_NONE {
+                                continue;
+                            }
+                            let wx = world_x0 + (i & 15) as i32;
+                            let wz = world_z0 + ((i >> 4) & 15) as i32;
+                            let wy = base_y + ((i >> 8) & 15) as i32;
+                            blocks.push(([wx, wy, wz], tag));
+                        }
+                    }
+
+                    scanned_chunks.push(ChunkBlockEspScan {
+                        chunk: (cx, cz),
+                        stamp,
+                        blocks,
+                    });
+                }
+
+                submit_block_esp_scan(BlockEspBatch {
+                    dimension: dim_id.to_owned(),
+                    loaded_chunks,
+                    scanned_chunks,
                 });
             }
         }

@@ -1,4 +1,4 @@
-# Horizon Suite (`horizon_suite`) — v1.5.0
+# Horizon Suite (`horizon_suite`) — v1.6.0
 
 All-in-one client-side native utility and render suite for **Horizon Nightly 2026-11-22 (`f1bb66f`, game `26.3`, API `0.2`)**.
 
@@ -28,6 +28,7 @@ Marked `side = "client"` — works in both **singleplayer** and **multiplayer** 
 | **Gamma** | `G` | Fullbright lightmap override and configurable brightness multiplier (`1.0x`–`15.0x`) for singleplayer and multiplayer without touching `options.txt`. |
 | **NoFog** | `N` | Independent fog removal toggles for atmospheric/distance, underwater, lava, and powder snow fog. |
 | **Player ESP** | `J` | Native glowing player silhouette outlines (`entity_outline`), self-view enabled by default (`Show Self` in F5 / Freecam), forced name tags, sneaking highlight color, optional boxes/fills/tracers, and range (`16`–`256`). |
+| **Block ESP** | `R` | Configurable 3D highlights (wireframe boxes, translucent fills, optional tracers, see-through-walls, range `16`–`256`) with per-category toggles & RGB colors for **Spawners/Vaults**, **Chests/Storage** (chests, ender chests, barrels, shulkers, pots), **End & Nether Portals**, **Sculk/Ancient City** (shriekers, catalysts, reinforced deepslate), **Rare/Special** (beacons, amethyst, suspicious sand/gravel, creaking hearts), and optional **Valuable Ores**. |
 | **Elytra Finder** | `Y` | Long-range (`128`–`5000` blk, default `2048`) End Ship / Elytra item frame / End City scanner, automatic singleplayer integrated-server seed prediction (+ optional manual MP `seed`), far-clip projected 3D beacons/boxes/tracers, top-left HUD compass radar, and chat discovery alerts. |
 | **NewChunks** | `H` | Highlights newly generated chunks (live flowing water/lava `BlockUpdate` / `SectionBlocksUpdate`) vs previously visited chunks (pre-existing flowing fluids in loaded chunks) with configurable Y plane, range (`64`–`1024`), fill opacity, outline width, and RGB colors. |
 
@@ -108,6 +109,28 @@ line_width = 2.00
 fill_alpha = 0.20
 color = "#FF5555"
 sneak_color = "#FFAA00"
+
+[block_esp]
+enabled = false
+spawners = true
+chests = true
+portals = true
+sculk = true
+special = true
+ores = false
+box = true
+fill = true
+tracers = false
+through_walls = true
+range = 96.0
+line_width = 2.00
+fill_alpha = 0.20
+spawner_color = "#FF5555"
+chest_color = "#FFAA00"
+portal_color = "#D946EF"
+sculk_color = "#00F5FF"
+special_color = "#22C55E"
+ore_color = "#38BDF8"
 
 [elytra_finder]
 enabled = false

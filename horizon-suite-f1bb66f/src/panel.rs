@@ -6,6 +6,11 @@ use crate::autofish::{
     AFK_INTERVAL_STEP_SECS, MAX_AFK_INTERVAL_SECS, MAX_DURABILITY_LIMIT, MAX_RECAST_DELAY,
     MAX_REEL_DELAY, MIN_AFK_INTERVAL_SECS, MIN_DURABILITY_LIMIT, MIN_RECAST_DELAY, MIN_REEL_DELAY,
 };
+use crate::block_esp::{
+    BLOCK_ESP_FILL_ALPHA_STEP, BLOCK_ESP_LINE_WIDTH_STEP, BLOCK_ESP_MAX_FILL_ALPHA,
+    BLOCK_ESP_MAX_LINE_WIDTH, BLOCK_ESP_MAX_RANGE, BLOCK_ESP_MIN_FILL_ALPHA,
+    BLOCK_ESP_MIN_LINE_WIDTH, BLOCK_ESP_MIN_RANGE, BLOCK_ESP_RANGE_STEP,
+};
 use crate::boatfly::{
     BOATFLY_GLIDE_STEP, BOATFLY_H_SPEED_STEP, BOATFLY_MAX_GLIDE, BOATFLY_MAX_H_SPEED,
     BOATFLY_MAX_V_SPEED, BOATFLY_MIN_GLIDE, BOATFLY_MIN_H_SPEED, BOATFLY_MIN_V_SPEED,
@@ -32,7 +37,7 @@ use crate::render::{
 use crate::scaffold::{SCAFFOLD_MAX_DELAY, SCAFFOLD_MIN_DELAY};
 use crate::timer::{TIMER_MAX_SPEED, TIMER_MIN_SPEED, TIMER_SPEED_STEP};
 
-pub const SUITE_VERSION: &str = "1.5.0";
+pub const SUITE_VERSION: &str = "1.6.0";
 
 // Palette (ARGB)
 const BACKDROP_DIM: u32 = 0x6400_0000;
@@ -110,6 +115,7 @@ pub struct PanelContext<'a> {
     pub keybinds: &'a SuiteKeybinds,
     pub elytra_seed_status: &'static str,
     pub newchunks_counts: (usize, usize),
+    pub block_esp_count: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,6 +154,7 @@ pub enum Tab {
     Gamma,
     NoFog,
     Esp,
+    BlockEsp,
     Elytra,
     NewChunks,
     // Movement modules
@@ -166,13 +173,14 @@ enum SidebarItem {
     Tab(Tab),
 }
 
-const SIDEBAR_ITEMS: [SidebarItem; 16] = [
+const SIDEBAR_ITEMS: [SidebarItem; 17] = [
     SidebarItem::Tab(Tab::General),
     SidebarItem::Header(TabCategory::Render),
     SidebarItem::Tab(Tab::XRay),
     SidebarItem::Tab(Tab::Gamma),
     SidebarItem::Tab(Tab::NoFog),
     SidebarItem::Tab(Tab::Esp),
+    SidebarItem::Tab(Tab::BlockEsp),
     SidebarItem::Tab(Tab::Elytra),
     SidebarItem::Tab(Tab::NewChunks),
     SidebarItem::Header(TabCategory::Movement),
@@ -187,12 +195,13 @@ const SIDEBAR_ITEMS: [SidebarItem; 16] = [
 
 impl Tab {
     #[cfg(test)]
-    pub const ALL: [Tab; 13] = [
+    pub const ALL: [Tab; 14] = [
         Tab::General,
         Tab::XRay,
         Tab::Gamma,
         Tab::NoFog,
         Tab::Esp,
+        Tab::BlockEsp,
         Tab::Elytra,
         Tab::NewChunks,
         Tab::Timer,
@@ -206,9 +215,13 @@ impl Tab {
     pub fn category(self) -> TabCategory {
         match self {
             Tab::General => TabCategory::General,
-            Tab::XRay | Tab::Gamma | Tab::NoFog | Tab::Esp | Tab::Elytra | Tab::NewChunks => {
-                TabCategory::Render
-            }
+            Tab::XRay
+            | Tab::Gamma
+            | Tab::NoFog
+            | Tab::Esp
+            | Tab::BlockEsp
+            | Tab::Elytra
+            | Tab::NewChunks => TabCategory::Render,
             Tab::Timer | Tab::Scaffold | Tab::BoatFly | Tab::Freecam => TabCategory::Movement,
             Tab::AutoFish | Tab::Bridging => TabCategory::Interaction,
         }
@@ -221,6 +234,7 @@ impl Tab {
             Tab::Gamma => "Gamma",
             Tab::NoFog => "NoFog",
             Tab::Esp => "Player ESP",
+            Tab::BlockEsp => "Block ESP",
             Tab::Elytra => "Elytra Finder",
             Tab::NewChunks => "NewChunks",
             Tab::Timer => "Timer",
@@ -239,6 +253,7 @@ impl Tab {
             Tab::Gamma => Some(kb.gamma.badge()),
             Tab::NoFog => Some(kb.nofog.badge()),
             Tab::Esp => Some(kb.esp.badge()),
+            Tab::BlockEsp => Some(kb.block_esp.badge()),
             Tab::Elytra => Some(kb.elytra.badge()),
             Tab::NewChunks => Some(kb.newchunks.badge()),
             Tab::Timer => Some(kb.timer.badge()),
@@ -257,6 +272,7 @@ impl Tab {
             Tab::Gamma => "Fullbright & brightness boost (works on all servers)",
             Tab::NoFog => "Independent fog removal by environment type",
             Tab::Esp => "Glowing player outlines, self view, optional boxes & tracers",
+            Tab::BlockEsp => "3D highlights for spawners, chests, portals, sculk & rare blocks",
             Tab::Elytra => "Long-range End Ship / Elytra / End City scanner, beacons & seed radar",
             Tab::NewChunks => "Highlight newly generated vs previously visited chunks",
             Tab::Timer => "Adjust client game tick speed multiplier (0.10x - 5.00x)",
@@ -275,6 +291,7 @@ impl Tab {
             Tab::Gamma => Some(cfg.gamma.enabled),
             Tab::NoFog => Some(cfg.nofog.enabled),
             Tab::Esp => Some(cfg.esp.enabled),
+            Tab::BlockEsp => Some(cfg.block_esp.enabled),
             Tab::Elytra => Some(cfg.elytra.enabled),
             Tab::NewChunks => Some(cfg.newchunks.enabled),
             Tab::Timer => Some(cfg.timer.enabled),
@@ -325,6 +342,28 @@ pub enum ControlId {
     EspFillAlpha,
     EspColor,
     EspSneakColor,
+    // Render: Block ESP
+    BlockEspEnabled,
+    BlockEspSpawners,
+    BlockEspChests,
+    BlockEspPortals,
+    BlockEspSculk,
+    BlockEspSpecial,
+    BlockEspOres,
+    BlockEspBox,
+    BlockEspFill,
+    BlockEspTracers,
+    BlockEspThroughWalls,
+    BlockEspRange,
+    BlockEspLineWidth,
+    BlockEspFillAlpha,
+    BlockEspSpawnerColor,
+    BlockEspChestColor,
+    BlockEspPortalColor,
+    BlockEspSculkColor,
+    BlockEspSpecialColor,
+    BlockEspOreColor,
+    BlockEspClearRescan,
     // Render: Elytra Dungeon Finder
     ElytraEnabled,
     ElytraEndOnly,
@@ -486,6 +525,7 @@ pub struct PanelAction {
     pub toggle_freecam: bool,
     pub clear_elytra_cache: bool,
     pub clear_newchunks_cache: bool,
+    pub clear_block_esp_cache: bool,
     pub consumed: bool,
 }
 
@@ -958,6 +998,9 @@ impl PanelState {
                         } else if id == ControlId::NewChunksClearCache {
                             action.clear_newchunks_cache = true;
                             self.set_status("NewChunks cache cleared");
+                        } else if id == ControlId::BlockEspClearRescan {
+                            action.clear_block_esp_cache = true;
+                            self.set_status("Rescanning blocks...");
                         }
                     }
                     RowKind::Info { .. } => {}
@@ -1068,11 +1111,12 @@ fn build_rows(tab: Tab, cfg: &SuiteConfig, ctx: PanelContext<'_>) -> Vec<RowKind
             RowKind::Info {
                 label: "Render Hotkeys",
                 value: format!(
-                    "{} / {} / {} / {} / {} / {}",
+                    "{} / {} / {} / {} / {} / {} / {}",
                     kb.xray.badge(),
                     kb.gamma.badge(),
                     kb.nofog.badge(),
                     kb.esp.badge(),
+                    kb.block_esp.badge(),
                     kb.elytra.badge(),
                     kb.newchunks.badge(),
                 ),
@@ -1272,6 +1316,129 @@ fn build_rows(tab: Tab, cfg: &SuiteConfig, ctx: PanelContext<'_>) -> Vec<RowKind
                 id: ControlId::EspSneakColor,
                 label: "Sneaking Color",
                 rgb: cfg.esp.sneak_color,
+            },
+        ],
+        Tab::BlockEsp => vec![
+            RowKind::Toggle {
+                id: ControlId::BlockEspEnabled,
+                label: format!("Enable Block ESP [{}]", kb.block_esp.badge()),
+                value: cfg.block_esp.enabled,
+            },
+            RowKind::Toggle {
+                id: ControlId::BlockEspSpawners,
+                label: "Spawners, Trial Spawners & Vaults".to_owned(),
+                value: cfg.block_esp.show_spawners,
+            },
+            RowKind::Toggle {
+                id: ControlId::BlockEspChests,
+                label: "Chests, Ender Chests, Barrels & Shulkers".to_owned(),
+                value: cfg.block_esp.show_chests,
+            },
+            RowKind::Toggle {
+                id: ControlId::BlockEspPortals,
+                label: "End Portals, Gateways & Nether Portals".to_owned(),
+                value: cfg.block_esp.show_portals,
+            },
+            RowKind::Toggle {
+                id: ControlId::BlockEspSculk,
+                label: "Sculk Shriekers & Ancient City".to_owned(),
+                value: cfg.block_esp.show_sculk,
+            },
+            RowKind::Toggle {
+                id: ControlId::BlockEspSpecial,
+                label: "Rare (Beacons, Amethyst, Sus Sand, Creaking)".to_owned(),
+                value: cfg.block_esp.show_special,
+            },
+            RowKind::Toggle {
+                id: ControlId::BlockEspOres,
+                label: "Valuable Ores (Diamond, Emerald, Debris)".to_owned(),
+                value: cfg.block_esp.show_ores,
+            },
+            RowKind::Toggle {
+                id: ControlId::BlockEspBox,
+                label: "3D Wireframe Boxes".to_owned(),
+                value: cfg.block_esp.show_box,
+            },
+            RowKind::Toggle {
+                id: ControlId::BlockEspFill,
+                label: "Translucent Box Fill".to_owned(),
+                value: cfg.block_esp.show_fill,
+            },
+            RowKind::Toggle {
+                id: ControlId::BlockEspTracers,
+                label: "Crosshair Tracers (Nearest 24)".to_owned(),
+                value: cfg.block_esp.show_tracers,
+            },
+            RowKind::Toggle {
+                id: ControlId::BlockEspThroughWalls,
+                label: "Render Through Walls".to_owned(),
+                value: cfg.block_esp.through_walls,
+            },
+            RowKind::Slider {
+                id: ControlId::BlockEspRange,
+                label: "Render Range",
+                min: BLOCK_ESP_MIN_RANGE,
+                max: BLOCK_ESP_MAX_RANGE,
+                step: BLOCK_ESP_RANGE_STEP,
+                value: cfg.block_esp.range,
+                format: SliderFormat::Blocks,
+            },
+            RowKind::Slider {
+                id: ControlId::BlockEspLineWidth,
+                label: "Line Width",
+                min: BLOCK_ESP_MIN_LINE_WIDTH,
+                max: BLOCK_ESP_MAX_LINE_WIDTH,
+                step: BLOCK_ESP_LINE_WIDTH_STEP,
+                value: f64::from(cfg.block_esp.line_width),
+                format: SliderFormat::LineWidth,
+            },
+            RowKind::Slider {
+                id: ControlId::BlockEspFillAlpha,
+                label: "Fill Opacity",
+                min: BLOCK_ESP_MIN_FILL_ALPHA,
+                max: BLOCK_ESP_MAX_FILL_ALPHA,
+                step: BLOCK_ESP_FILL_ALPHA_STEP,
+                value: f64::from(cfg.block_esp.fill_alpha),
+                format: SliderFormat::Percent,
+            },
+            RowKind::Color {
+                id: ControlId::BlockEspSpawnerColor,
+                label: "Spawner / Vault Color",
+                rgb: cfg.block_esp.spawner_color,
+            },
+            RowKind::Color {
+                id: ControlId::BlockEspChestColor,
+                label: "Chest / Storage Color",
+                rgb: cfg.block_esp.chest_color,
+            },
+            RowKind::Color {
+                id: ControlId::BlockEspPortalColor,
+                label: "Portal Color",
+                rgb: cfg.block_esp.portal_color,
+            },
+            RowKind::Color {
+                id: ControlId::BlockEspSculkColor,
+                label: "Sculk / Ancient City Color",
+                rgb: cfg.block_esp.sculk_color,
+            },
+            RowKind::Color {
+                id: ControlId::BlockEspSpecialColor,
+                label: "Rare / Special Color",
+                rgb: cfg.block_esp.special_color,
+            },
+            RowKind::Color {
+                id: ControlId::BlockEspOreColor,
+                label: "Valuable Ore Color",
+                rgb: cfg.block_esp.ore_color,
+            },
+            RowKind::Action {
+                id: ControlId::BlockEspClearRescan,
+                label: "Scanned Block Cache",
+                button_text: "Clear & Rescan",
+            },
+            RowKind::Info {
+                label: "Tracked Blocks",
+                value: format!("{} active", ctx.block_esp_count),
             },
         ],
         Tab::Elytra => vec![
@@ -1915,6 +2082,19 @@ fn toggle_control(cfg: &mut SuiteConfig, id: ControlId) -> bool {
         ControlId::EspThroughWalls => cfg.esp.through_walls = !cfg.esp.through_walls,
         ControlId::EspNameTags => cfg.esp.force_nametags = !cfg.esp.force_nametags,
         ControlId::EspShowSelf => cfg.esp.show_self = !cfg.esp.show_self,
+        ControlId::BlockEspEnabled => cfg.block_esp.enabled = !cfg.block_esp.enabled,
+        ControlId::BlockEspSpawners => cfg.block_esp.show_spawners = !cfg.block_esp.show_spawners,
+        ControlId::BlockEspChests => cfg.block_esp.show_chests = !cfg.block_esp.show_chests,
+        ControlId::BlockEspPortals => cfg.block_esp.show_portals = !cfg.block_esp.show_portals,
+        ControlId::BlockEspSculk => cfg.block_esp.show_sculk = !cfg.block_esp.show_sculk,
+        ControlId::BlockEspSpecial => cfg.block_esp.show_special = !cfg.block_esp.show_special,
+        ControlId::BlockEspOres => cfg.block_esp.show_ores = !cfg.block_esp.show_ores,
+        ControlId::BlockEspBox => cfg.block_esp.show_box = !cfg.block_esp.show_box,
+        ControlId::BlockEspFill => cfg.block_esp.show_fill = !cfg.block_esp.show_fill,
+        ControlId::BlockEspTracers => cfg.block_esp.show_tracers = !cfg.block_esp.show_tracers,
+        ControlId::BlockEspThroughWalls => {
+            cfg.block_esp.through_walls = !cfg.block_esp.through_walls;
+        }
         ControlId::ElytraEnabled => cfg.elytra.enabled = !cfg.elytra.enabled,
         ControlId::ElytraEndOnly => cfg.elytra.end_only = !cfg.elytra.end_only,
         ControlId::ElytraShowElytra => cfg.elytra.show_elytra = !cfg.elytra.show_elytra,
@@ -2070,6 +2250,44 @@ fn apply_slider_at_x(cfg: &mut SuiteConfig, id: ControlId, mouse_x: f32, track: 
                 return true;
             }
         }
+        ControlId::BlockEspRange => {
+            let v = snap_step(
+                BLOCK_ESP_MIN_RANGE + ratio * (BLOCK_ESP_MAX_RANGE - BLOCK_ESP_MIN_RANGE),
+                BLOCK_ESP_MIN_RANGE,
+                BLOCK_ESP_MAX_RANGE,
+                BLOCK_ESP_RANGE_STEP,
+            );
+            if (cfg.block_esp.range - v).abs() > 1e-4 {
+                cfg.block_esp.range = v;
+                return true;
+            }
+        }
+        ControlId::BlockEspLineWidth => {
+            let v = snap_step(
+                BLOCK_ESP_MIN_LINE_WIDTH
+                    + ratio * (BLOCK_ESP_MAX_LINE_WIDTH - BLOCK_ESP_MIN_LINE_WIDTH),
+                BLOCK_ESP_MIN_LINE_WIDTH,
+                BLOCK_ESP_MAX_LINE_WIDTH,
+                BLOCK_ESP_LINE_WIDTH_STEP,
+            ) as f32;
+            if (cfg.block_esp.line_width - v).abs() > 1e-4 {
+                cfg.block_esp.line_width = v;
+                return true;
+            }
+        }
+        ControlId::BlockEspFillAlpha => {
+            let v = snap_step(
+                BLOCK_ESP_MIN_FILL_ALPHA
+                    + ratio * (BLOCK_ESP_MAX_FILL_ALPHA - BLOCK_ESP_MIN_FILL_ALPHA),
+                BLOCK_ESP_MIN_FILL_ALPHA,
+                BLOCK_ESP_MAX_FILL_ALPHA,
+                BLOCK_ESP_FILL_ALPHA_STEP,
+            ) as f32;
+            if (cfg.block_esp.fill_alpha - v).abs() > 1e-4 {
+                cfg.block_esp.fill_alpha = v;
+                return true;
+            }
+        }
         ControlId::ElytraRange => {
             let v = snap_step(
                 ELYTRA_MIN_RANGE + ratio * (ELYTRA_MAX_RANGE - ELYTRA_MIN_RANGE),
@@ -2221,6 +2439,30 @@ fn set_color(cfg: &mut SuiteConfig, id: ControlId, rgb: u32) -> bool {
             cfg.esp.sneak_color = rgb;
             true
         }
+        ControlId::BlockEspSpawnerColor if cfg.block_esp.spawner_color != rgb => {
+            cfg.block_esp.spawner_color = rgb;
+            true
+        }
+        ControlId::BlockEspChestColor if cfg.block_esp.chest_color != rgb => {
+            cfg.block_esp.chest_color = rgb;
+            true
+        }
+        ControlId::BlockEspPortalColor if cfg.block_esp.portal_color != rgb => {
+            cfg.block_esp.portal_color = rgb;
+            true
+        }
+        ControlId::BlockEspSculkColor if cfg.block_esp.sculk_color != rgb => {
+            cfg.block_esp.sculk_color = rgb;
+            true
+        }
+        ControlId::BlockEspSpecialColor if cfg.block_esp.special_color != rgb => {
+            cfg.block_esp.special_color = rgb;
+            true
+        }
+        ControlId::BlockEspOreColor if cfg.block_esp.ore_color != rgb => {
+            cfg.block_esp.ore_color = rgb;
+            true
+        }
         ControlId::ElytraColor if cfg.elytra.elytra_color != rgb => {
             cfg.elytra.elytra_color = rgb;
             true
@@ -2256,6 +2498,12 @@ fn apply_color_channel_at_x(
     let current = match id {
         ControlId::EspColor => cfg.esp.color,
         ControlId::EspSneakColor => cfg.esp.sneak_color,
+        ControlId::BlockEspSpawnerColor => cfg.block_esp.spawner_color,
+        ControlId::BlockEspChestColor => cfg.block_esp.chest_color,
+        ControlId::BlockEspPortalColor => cfg.block_esp.portal_color,
+        ControlId::BlockEspSculkColor => cfg.block_esp.sculk_color,
+        ControlId::BlockEspSpecialColor => cfg.block_esp.special_color,
+        ControlId::BlockEspOreColor => cfg.block_esp.ore_color,
         ControlId::ElytraColor => cfg.elytra.elytra_color,
         ControlId::ElytraShipColor => cfg.elytra.ship_color,
         ControlId::ElytraCityColor => cfg.elytra.city_color,
@@ -2325,6 +2573,7 @@ mod tests {
             keybinds: kb,
             elytra_seed_status: "Auto (Singleplayer)",
             newchunks_counts: (7, 12),
+            block_esp_count: 14,
         }
     }
 
@@ -2412,6 +2661,19 @@ mod tests {
         assert!(act.config_changed);
         assert_eq!(cfg.gamma.level, 15.0);
         panel.mouse_released();
+
+        // Switch to Block ESP tab via sidebar click
+        let block_esp_tab = rects.tab_rect(Tab::BlockEsp, 0.0);
+        panel.mouse_pressed(
+            [block_esp_tab[0] + 10.0, block_esp_tab[1] + 10.0],
+            0,
+            &mut cfg,
+            ctx,
+        );
+        assert_eq!(panel.tab, Tab::BlockEsp);
+        let act = panel.mouse_pressed([cx, view_y + 10.0], 0, &mut cfg, ctx);
+        assert!(act.config_changed);
+        assert!(cfg.block_esp.enabled);
 
         // Switch to Elytra Finder tab via sidebar click
         let elytra_tab = rects.tab_rect(Tab::Elytra, 0.0);

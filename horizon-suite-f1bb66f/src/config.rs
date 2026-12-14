@@ -2,6 +2,7 @@
 //! inside the Horizon game folder via `ConfigHost::config_files`.
 
 use crate::autofish;
+use crate::block_esp::BlockEspSettings;
 use crate::boatfly::BoatFlySettings;
 use crate::elytra::{ElytraSettings, parse_seed_str};
 use crate::freecam;
@@ -24,6 +25,7 @@ pub struct SuiteConfig {
     pub gamma: GammaSettings,
     pub nofog: NoFogSettings,
     pub esp: EspSettings,
+    pub block_esp: BlockEspSettings,
     pub elytra: ElytraSettings,
     pub newchunks: NewChunksSettings,
     pub boatfly: BoatFlySettings,
@@ -42,6 +44,7 @@ impl Default for SuiteConfig {
             gamma: GammaSettings::default(),
             nofog: NoFogSettings::default(),
             esp: EspSettings::default(),
+            block_esp: BlockEspSettings::default(),
             elytra: ElytraSettings::default(),
             newchunks: NewChunksSettings::default(),
             boatfly: BoatFlySettings::default(),
@@ -133,6 +136,49 @@ impl SuiteConfig {
         out.push_str(&format!(
             "sneak_color = \"#{:06X}\"\n\n",
             self.esp.sneak_color & 0x00FF_FFFF
+        ));
+
+        out.push_str("[block_esp]\n");
+        out.push_str(&format!("enabled = {}\n", self.block_esp.enabled));
+        out.push_str(&format!("spawners = {}\n", self.block_esp.show_spawners));
+        out.push_str(&format!("chests = {}\n", self.block_esp.show_chests));
+        out.push_str(&format!("portals = {}\n", self.block_esp.show_portals));
+        out.push_str(&format!("sculk = {}\n", self.block_esp.show_sculk));
+        out.push_str(&format!("special = {}\n", self.block_esp.show_special));
+        out.push_str(&format!("ores = {}\n", self.block_esp.show_ores));
+        out.push_str(&format!("box = {}\n", self.block_esp.show_box));
+        out.push_str(&format!("fill = {}\n", self.block_esp.show_fill));
+        out.push_str(&format!("tracers = {}\n", self.block_esp.show_tracers));
+        out.push_str(&format!(
+            "through_walls = {}\n",
+            self.block_esp.through_walls
+        ));
+        out.push_str(&format!("range = {:.1}\n", self.block_esp.range));
+        out.push_str(&format!("line_width = {:.2}\n", self.block_esp.line_width));
+        out.push_str(&format!("fill_alpha = {:.2}\n", self.block_esp.fill_alpha));
+        out.push_str(&format!(
+            "spawner_color = \"#{:06X}\"\n",
+            self.block_esp.spawner_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "chest_color = \"#{:06X}\"\n",
+            self.block_esp.chest_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "portal_color = \"#{:06X}\"\n",
+            self.block_esp.portal_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "sculk_color = \"#{:06X}\"\n",
+            self.block_esp.sculk_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "special_color = \"#{:06X}\"\n",
+            self.block_esp.special_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "ore_color = \"#{:06X}\"\n\n",
+            self.block_esp.ore_color & 0x00FF_FFFF
         ));
 
         out.push_str("[elytra_finder]\n");
@@ -493,6 +539,106 @@ impl SuiteConfig {
                         cfg.esp.sneak_color = c;
                     }
                 }
+                ("block_esp", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.block_esp.enabled = b;
+                    }
+                }
+                ("block_esp", "spawners") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.block_esp.show_spawners = b;
+                    }
+                }
+                ("block_esp", "chests") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.block_esp.show_chests = b;
+                    }
+                }
+                ("block_esp", "portals") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.block_esp.show_portals = b;
+                    }
+                }
+                ("block_esp", "sculk") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.block_esp.show_sculk = b;
+                    }
+                }
+                ("block_esp", "special") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.block_esp.show_special = b;
+                    }
+                }
+                ("block_esp", "ores") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.block_esp.show_ores = b;
+                    }
+                }
+                ("block_esp", "box") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.block_esp.show_box = b;
+                    }
+                }
+                ("block_esp", "fill") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.block_esp.show_fill = b;
+                    }
+                }
+                ("block_esp", "tracers") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.block_esp.show_tracers = b;
+                    }
+                }
+                ("block_esp", "through_walls") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.block_esp.through_walls = b;
+                    }
+                }
+                ("block_esp", "range") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.block_esp.range = BlockEspSettings::clamp_range(v);
+                    }
+                }
+                ("block_esp", "line_width") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.block_esp.line_width = BlockEspSettings::clamp_line_width(v);
+                    }
+                }
+                ("block_esp", "fill_alpha") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.block_esp.fill_alpha = BlockEspSettings::clamp_fill_alpha(v);
+                    }
+                }
+                ("block_esp", "spawner_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.block_esp.spawner_color = c;
+                    }
+                }
+                ("block_esp", "chest_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.block_esp.chest_color = c;
+                    }
+                }
+                ("block_esp", "portal_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.block_esp.portal_color = c;
+                    }
+                }
+                ("block_esp", "sculk_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.block_esp.sculk_color = c;
+                    }
+                }
+                ("block_esp", "special_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.block_esp.special_color = c;
+                    }
+                }
+                ("block_esp", "ore_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.block_esp.ore_color = c;
+                    }
+                }
                 ("elytra_finder", "enabled") => {
                     if let Some(b) = parse_bool(val) {
                         cfg.elytra.enabled = b;
@@ -830,6 +976,15 @@ mod tests {
         cfg.esp.fill_alpha = 0.45;
         cfg.esp.color = 0x0038_BDF8;
         cfg.esp.sneak_color = 0x00AA_55FF;
+        cfg.block_esp.enabled = true;
+        cfg.block_esp.show_spawners = false;
+        cfg.block_esp.show_ores = true;
+        cfg.block_esp.show_tracers = true;
+        cfg.block_esp.range = 144.0;
+        cfg.block_esp.line_width = 3.0;
+        cfg.block_esp.fill_alpha = 0.35;
+        cfg.block_esp.spawner_color = 0x0011_2233;
+        cfg.block_esp.portal_color = 0x0044_5566;
         cfg.elytra.enabled = true;
         cfg.elytra.end_only = false;
         cfg.elytra.show_cities = false;
@@ -921,6 +1076,13 @@ mod tests {
             [scaffold]
             enabled = true
             place_delay = 50
+
+            [block_esp]
+            enabled = true
+            range = 9999
+            line_width = 0.2
+            fill_alpha = 2.0
+            portal_color = "#AB12CD"
         "##;
         let parsed = SuiteConfig::from_toml(input);
         assert!(parsed.xray.enabled);
@@ -945,6 +1107,11 @@ mod tests {
         assert_eq!(parsed.timer.speed, 5.0);
         assert!(parsed.scaffold.enabled);
         assert_eq!(parsed.scaffold.place_delay, 10);
+        assert!(parsed.block_esp.enabled);
+        assert_eq!(parsed.block_esp.range, 256.0);
+        assert_eq!(parsed.block_esp.line_width, 1.0);
+        assert_eq!(parsed.block_esp.fill_alpha, 0.80);
+        assert_eq!(parsed.block_esp.portal_color, 0x00AB_12CD);
         // Legacy [esp] without `outline` key migrates cleanly to outline + show_self
         assert!(parsed.esp.show_outline);
         assert!(!parsed.esp.show_box);

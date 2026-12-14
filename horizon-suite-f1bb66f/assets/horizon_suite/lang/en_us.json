@@ -12,5 +12,6 @@
   "key.horizon_suite.newchunks_toggle": "Toggle NewChunks",
   "key.horizon_suite.boatfly_toggle": "Toggle Boat Fly",
   "key.horizon_suite.timer_toggle": "Toggle Timer",
-  "key.horizon_suite.scaffold_toggle": "Toggle Scaffold"
+  "key.horizon_suite.scaffold_toggle": "Toggle Scaffold",
+  "key.horizon_suite.block_esp_toggle": "Toggle Block ESP"
 }

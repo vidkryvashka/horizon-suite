@@ -21,6 +21,7 @@
 //!     hover/glide, camera yaw lock, multiplayer anti-kick, and no fall damage).
 
 mod autofish;
+mod block_esp;
 mod boatfly;
 mod bridging;
 mod config;
@@ -42,6 +43,7 @@ use autofish::{
     Action as FishAction, AfkController, AfkStrafe, BobberSnapshot, Controller as FishController,
     RodInfo, SoundCue, TickInput as FishTickInput, classify_sound,
 };
+use block_esp::{BlockEspSettings, BlockEspTarget, BlockEspTracker};
 use boatfly::{BoatFlyController, BoatFlyInput};
 use bridging::runtime::{Aabb as BridgeAabb, Block as BridgeBlock, World as BridgeWorld};
 use config::{CONFIG_FILE_NAME, SuiteConfig};
@@ -50,11 +52,11 @@ use elytra::{
     project_within_far, relative_bearing,
 };
 use keybinds::{
-    DEFAULT_KEY_AUTOFISH, DEFAULT_KEY_BOATFLY, DEFAULT_KEY_BRIDGING, DEFAULT_KEY_ELYTRA,
-    DEFAULT_KEY_ESP, DEFAULT_KEY_FREECAM, DEFAULT_KEY_GAMMA, DEFAULT_KEY_MENU,
+    DEFAULT_KEY_AUTOFISH, DEFAULT_KEY_BLOCK_ESP, DEFAULT_KEY_BOATFLY, DEFAULT_KEY_BRIDGING,
+    DEFAULT_KEY_ELYTRA, DEFAULT_KEY_ESP, DEFAULT_KEY_FREECAM, DEFAULT_KEY_GAMMA, DEFAULT_KEY_MENU,
     DEFAULT_KEY_NEWCHUNKS, DEFAULT_KEY_NOFOG, DEFAULT_KEY_SCAFFOLD, DEFAULT_KEY_TIMER,
-    DEFAULT_KEY_XRAY, KEY_AUTOFISH, KEY_BOATFLY, KEY_BRIDGING, KEY_ELYTRA, KEY_ESP, KEY_FREECAM,
-    KEY_GAMMA, KEY_MENU, KEY_NEWCHUNKS, KEY_NOFOG, KEY_SCAFFOLD, KEY_TIMER, KEY_XRAY,
+    DEFAULT_KEY_XRAY, KEY_AUTOFISH, KEY_BLOCK_ESP, KEY_BOATFLY, KEY_BRIDGING, KEY_ELYTRA, KEY_ESP,
+    KEY_FREECAM, KEY_GAMMA, KEY_MENU, KEY_NEWCHUNKS, KEY_NOFOG, KEY_SCAFFOLD, KEY_TIMER, KEY_XRAY,
     SuiteKeybinds,
 };
 use mod_api::{
@@ -83,6 +85,10 @@ use scaffold::{
 };
 use xray::{Settings as XraySettings, should_hide};
 
+pub use block_esp::{
+    BlockEspBatch, ChunkBlockEspScan, TAG_NONE as BLOCK_ESP_TAG_NONE,
+    classify_block_name as block_esp_classify_block,
+};
 pub use boatfly::BoatFlyStep;
 pub use elytra::{
     ChunkObservation, ELYTRA_ITEM_ID, ScanBatch, TAG_BREWING_STAND, TAG_CITY_ACCENT,
@@ -123,6 +129,9 @@ const MAX_QUEUED_SOUNDS: usize = 32;
 const KEYBIND_SYNC_INTERVAL_TICKS: u8 = 10;
 const ELYTRA_SCAN_INTERVAL_TICKS: u8 = 5;
 const NEWCHUNKS_SCAN_INTERVAL_TICKS: u8 = 5;
+const BLOCK_ESP_SCAN_INTERVAL_TICKS: u8 = 5;
+const BLOCK_ESP_MAX_RENDER_TARGETS: usize = 256;
+const BLOCK_ESP_MAX_TRACERS: usize = 24;
 const ELYTRA_BEACON_TOP_Y: f64 = 256.0;
 const ELYTRA_HUD_MAX_ROWS: usize = 5;
 const ELYTRA_WORLD_MAX_PREDICTED: usize = 12;
@@ -146,6 +155,8 @@ struct SharedState {
     elytra_scan_cooldown: u8,
     newchunks_tracker: NewChunksTracker,
     newchunks_scan_cooldown: u8,
+    block_esp_tracker: BlockEspTracker,
+    block_esp_scan_cooldown: u8,
     boatfly_ctrl: BoatFlyController,
     boatfly_input: BoatFlyInput,
     scaffold_ctrl: ScaffoldController,
@@ -174,6 +185,8 @@ impl Default for SharedState {
             elytra_scan_cooldown: 0,
             newchunks_tracker: NewChunksTracker::default(),
             newchunks_scan_cooldown: 0,
+            block_esp_tracker: BlockEspTracker::default(),
+            block_esp_scan_cooldown: 0,
             boatfly_ctrl: BoatFlyController::default(),
             boatfly_input: BoatFlyInput::default(),
             scaffold_ctrl: ScaffoldController::default(),
@@ -188,6 +201,7 @@ static ELYTRA_SCAN_DUE: AtomicBool = AtomicBool::new(false);
 static KEYBIND_SYNC_DUE: AtomicBool = AtomicBool::new(true);
 static NEWCHUNKS_ACTIVE: AtomicBool = AtomicBool::new(false);
 static NEWCHUNKS_SCAN_DUE: AtomicBool = AtomicBool::new(false);
+static BLOCK_ESP_SCAN_DUE: AtomicBool = AtomicBool::new(false);
 static CAMERA_FAR_BITS: AtomicU32 = AtomicU32::new(512.0_f32.to_bits());
 static AUTO_SEED_PROBED: AtomicBool = AtomicBool::new(false);
 static XRAY_BITS: AtomicU16 = AtomicU16::new(0);
@@ -276,6 +290,17 @@ fn apply_panel_action(host: &dyn ClientHost, action: PanelAction, guard: &mut Sh
     } else if (action.config_changed || action.reload_now) && guard.cfg.newchunks.enabled {
         guard.newchunks_scan_cooldown = 0;
         NEWCHUNKS_SCAN_DUE.store(true, Ordering::Release);
+    }
+
+    if action.clear_block_esp_cache {
+        guard.block_esp_tracker.clear();
+        guard.block_esp_scan_cooldown = 0;
+        if guard.cfg.block_esp.enabled {
+            BLOCK_ESP_SCAN_DUE.store(true, Ordering::Release);
+        }
+    } else if (action.config_changed || action.reload_now) && guard.cfg.block_esp.enabled {
+        guard.block_esp_scan_cooldown = 0;
+        BLOCK_ESP_SCAN_DUE.store(true, Ordering::Release);
     }
 
     if action.close_panel {
@@ -397,6 +422,26 @@ pub fn newchunks_seen_snapshot() -> HashSet<(i32, i32)> {
 pub fn submit_newchunks_scan(batch: NewChunksBatch) {
     if let Ok(mut guard) = state().lock() {
         guard.newchunks_tracker.apply_batch(batch);
+    }
+}
+
+/// Mixin entrypoint: atomically consumes a scheduled Block ESP chunk scan request.
+pub fn take_block_esp_scan_request() -> bool {
+    BLOCK_ESP_SCAN_DUE.swap(false, Ordering::AcqRel)
+}
+
+/// Mixin entrypoint: returns a snapshot of already-scanned chunk stamps for Block ESP.
+pub fn block_esp_chunk_stamps() -> HashMap<(i32, i32), usize> {
+    state()
+        .lock()
+        .map(|g| g.block_esp_tracker.chunk_stamps())
+        .unwrap_or_default()
+}
+
+/// Mixin entrypoint: submits chunk Block ESP scan results.
+pub fn submit_block_esp_scan(batch: BlockEspBatch) {
+    if let Ok(mut guard) = state().lock() {
+        guard.block_esp_tracker.apply_batch(batch);
     }
 }
 
@@ -587,6 +632,7 @@ fn reset_world_state() {
     let _ = freecam::stop();
     ELYTRA_SCAN_DUE.store(false, Ordering::Relaxed);
     NEWCHUNKS_SCAN_DUE.store(false, Ordering::Relaxed);
+    BLOCK_ESP_SCAN_DUE.store(false, Ordering::Relaxed);
     AUTO_SEED_PROBED.store(false, Ordering::Relaxed);
     SCAFFOLD_HOTBAR_SLOT.store(u8::MAX, Ordering::Relaxed);
     if let Ok(mut guard) = state().lock() {
@@ -603,6 +649,8 @@ fn reset_world_state() {
         guard.elytra_scan_cooldown = 0;
         guard.newchunks_tracker.reset();
         guard.newchunks_scan_cooldown = 0;
+        guard.block_esp_tracker.reset();
+        guard.block_esp_scan_cooldown = 0;
         guard.boatfly_ctrl.reset();
         guard.boatfly_input = BoatFlyInput::default();
         guard.scaffold_ctrl.reset();
@@ -1099,6 +1147,97 @@ fn draw_elytra_esp(
     }
 }
 
+fn draw_block_esp(
+    host: &dyn ClientHost,
+    event: &mut RenderLevelStageEvent<'_>,
+    cfg: BlockEspSettings,
+    targets: &[BlockEspTarget],
+) {
+    if !cfg.enabled
+        || targets.is_empty()
+        || (!cfg.show_box && !cfg.show_fill && !cfg.show_tracers)
+    {
+        return;
+    }
+
+    let cam_pos = event.view.camera;
+    let depth = if cfg.through_walls {
+        WorldDepth::ThroughWalls
+    } else {
+        WorldDepth::Tested
+    };
+
+    let tracer_from = if cfg.show_tracers {
+        host.camera()
+            .map(|c| tracer_origin(cam_pos, c.yaw, c.pitch))
+    } else {
+        None
+    };
+
+    let usage = event.draw.usage();
+    let mut line_budget = usage.line_capacity.saturating_sub(usage.lines) as usize;
+    let mut quad_budget = usage.quad_capacity.saturating_sub(usage.quads) as usize;
+
+    let mut lines: Vec<WorldLine> = Vec::new();
+    let mut quads: Vec<WorldQuad> = Vec::new();
+    let mut tracers_drawn = 0usize;
+
+    for target in targets {
+        let rgb = cfg.color_for(target.category);
+        let pad = 0.002;
+        let bmin = [
+            f64::from(target.pos[0]) - pad,
+            f64::from(target.pos[1]) - pad,
+            f64::from(target.pos[2]) - pad,
+        ];
+        let bmax = [
+            f64::from(target.pos[0] + 1) + pad,
+            f64::from(target.pos[1] + 1) + pad,
+            f64::from(target.pos[2] + 1) + pad,
+        ];
+
+        if cfg.show_fill && cfg.fill_alpha > 0.0 && quad_budget >= 6 {
+            let fill_color = pack_argb(rgb, cfg.fill_alpha);
+            for corners in box_faces(bmin, bmax) {
+                quads.push(WorldQuad::new(corners, fill_color, depth));
+            }
+            quad_budget -= 6;
+        }
+
+        if cfg.show_box && line_budget >= 12 {
+            let edge_color = pack_argb(rgb, 0.95);
+            for (from, to) in box_edges(bmin, bmax) {
+                lines.push(WorldLine::new(from, to, edge_color, cfg.line_width, depth));
+            }
+            line_budget -= 12;
+        }
+
+        if let Some(origin) = tracer_from
+            && tracers_drawn < BLOCK_ESP_MAX_TRACERS
+            && line_budget >= 1
+        {
+            let center = box_center(bmin, bmax);
+            let tracer_color = pack_argb(rgb, 0.85);
+            lines.push(WorldLine::new(
+                origin,
+                center,
+                tracer_color,
+                cfg.line_width,
+                depth,
+            ));
+            line_budget -= 1;
+            tracers_drawn += 1;
+        }
+    }
+
+    if !quads.is_empty() {
+        let _ = event.draw.quads(&quads);
+    }
+    if !lines.is_empty() {
+        let _ = event.draw.lines(&lines);
+    }
+}
+
 fn draw_newchunks(
     event: &mut RenderLevelStageEvent<'_>,
     cfg: NewChunksSettings,
@@ -1311,6 +1450,8 @@ impl Hooks for Mod {
                 .label("key.horizon_suite.timer_toggle"),
             KeyRegistration::new(KEY_SCAFFOLD, DEFAULT_KEY_SCAFFOLD)
                 .label("key.horizon_suite.scaffold_toggle"),
+            KeyRegistration::new(KEY_BLOCK_ESP, DEFAULT_KEY_BLOCK_ESP)
+                .label("key.horizon_suite.block_esp_toggle"),
         ];
         for key in keys {
             r.register_key_mapping(key);
@@ -1560,11 +1701,15 @@ impl Hooks for Mod {
         let kb_snapshot = guard.keybinds.clone();
         let elytra_seed_status = guard.elytra_tracker.seed_status_label(cfg_snapshot.elytra);
         let newchunks_counts = guard.newchunks_tracker.counts();
+        let block_esp_count = guard
+            .block_esp_tracker
+            .tracked_count(cfg_snapshot.block_esp);
         let ctx = PanelContext {
             freecam_active: freecam::active(),
             keybinds: &kb_snapshot,
             elytra_seed_status,
             newchunks_counts,
+            block_esp_count,
         };
         let mut canvas = DrawContextCanvas(event.draw);
         guard
@@ -1588,11 +1733,13 @@ impl Hooks for Mod {
         let kb_snapshot = guard.keybinds.clone();
         let elytra_seed_status = guard.elytra_tracker.seed_status_label(cfg.elytra);
         let newchunks_counts = guard.newchunks_tracker.counts();
+        let block_esp_count = guard.block_esp_tracker.tracked_count(cfg.block_esp);
         let ctx = PanelContext {
             freecam_active: freecam::active(),
             keybinds: &kb_snapshot,
             elytra_seed_status,
             newchunks_counts,
+            block_esp_count,
         };
         let action = guard
             .panel
@@ -1621,11 +1768,13 @@ impl Hooks for Mod {
         let kb_snapshot = guard.keybinds.clone();
         let elytra_seed_status = guard.elytra_tracker.seed_status_label(cfg.elytra);
         let newchunks_counts = guard.newchunks_tracker.counts();
+        let block_esp_count = guard.block_esp_tracker.tracked_count(cfg.block_esp);
         let ctx = PanelContext {
             freecam_active: freecam::active(),
             keybinds: &kb_snapshot,
             elytra_seed_status,
             newchunks_counts,
+            block_esp_count,
         };
         let action = guard.panel.mouse_dragged(event.screen.mouse, &mut cfg, ctx);
         guard.cfg = cfg;
@@ -1660,11 +1809,15 @@ impl Hooks for Mod {
             let kb_snapshot = guard.keybinds.clone();
             let elytra_seed_status = guard.elytra_tracker.seed_status_label(cfg_snapshot.elytra);
             let newchunks_counts = guard.newchunks_tracker.counts();
+            let block_esp_count = guard
+                .block_esp_tracker
+                .tracked_count(cfg_snapshot.block_esp);
             let ctx = PanelContext {
                 freecam_active: freecam::active(),
                 keybinds: &kb_snapshot,
                 elytra_seed_status,
                 newchunks_counts,
+                block_esp_count,
             };
             let _ =
                 guard
@@ -1752,43 +1905,65 @@ impl Hooks for Mod {
             .map(|p| p[1])
             .unwrap_or(cam_pos[1]);
 
-        let (esp, seen_players, elytra_cfg, elytra_targets, nc_cfg, nc_targets) =
-            match state().lock() {
-                Ok(g) => {
-                    let e_targets = if g.cfg.elytra.enabled {
-                        g.elytra_tracker.visible_targets(
-                            g.cfg.elytra,
-                            cam_pos,
-                            ELYTRA_WORLD_MAX_PREDICTED,
-                        )
-                    } else {
-                        Vec::new()
-                    };
-                    let n_targets = if g.cfg.newchunks.enabled {
-                        g.newchunks_tracker
-                            .visible_chunks(g.cfg.newchunks, cam_pos)
-                    } else {
-                        Vec::new()
-                    };
-                    (
-                        g.cfg.esp,
-                        g.seen_players.clone(),
+        let (
+            esp,
+            seen_players,
+            elytra_cfg,
+            elytra_targets,
+            nc_cfg,
+            nc_targets,
+            block_esp_cfg,
+            block_esp_targets,
+        ) = match state().lock() {
+            Ok(g) => {
+                let e_targets = if g.cfg.elytra.enabled {
+                    g.elytra_tracker.visible_targets(
                         g.cfg.elytra,
-                        e_targets,
-                        g.cfg.newchunks,
-                        n_targets,
+                        cam_pos,
+                        ELYTRA_WORLD_MAX_PREDICTED,
                     )
-                }
-                Err(_) => (
-                    EspSettings::default(),
-                    HashSet::new(),
-                    ElytraSettings::default(),
-                    Vec::new(),
-                    NewChunksSettings::default(),
-                    Vec::new(),
-                ),
-            };
+                } else {
+                    Vec::new()
+                };
+                let n_targets = if g.cfg.newchunks.enabled {
+                    g.newchunks_tracker
+                        .visible_chunks(g.cfg.newchunks, cam_pos)
+                } else {
+                    Vec::new()
+                };
+                let b_targets = if g.cfg.block_esp.enabled {
+                    g.block_esp_tracker.visible_targets(
+                        g.cfg.block_esp,
+                        cam_pos,
+                        BLOCK_ESP_MAX_RENDER_TARGETS,
+                    )
+                } else {
+                    Vec::new()
+                };
+                (
+                    g.cfg.esp,
+                    g.seen_players.clone(),
+                    g.cfg.elytra,
+                    e_targets,
+                    g.cfg.newchunks,
+                    n_targets,
+                    g.cfg.block_esp,
+                    b_targets,
+                )
+            }
+            Err(_) => (
+                EspSettings::default(),
+                HashSet::new(),
+                ElytraSettings::default(),
+                Vec::new(),
+                NewChunksSettings::default(),
+                Vec::new(),
+                BlockEspSettings::default(),
+                Vec::new(),
+            ),
+        };
         draw_newchunks(event, nc_cfg, player_y, &nc_targets);
+        draw_block_esp(host, event, block_esp_cfg, &block_esp_targets);
         draw_player_esp(host, event, esp, &seen_players);
         draw_elytra_esp(host, event, elytra_cfg, &elytra_targets);
     }
@@ -2051,6 +2226,23 @@ impl Hooks for Mod {
             );
         }
 
+        while host.consume_click(ID, KEY_BLOCK_ESP) {
+            cfg.block_esp.enabled = !cfg.block_esp.enabled;
+            cfg_dirty = true;
+            if cfg.block_esp.enabled {
+                BLOCK_ESP_SCAN_DUE.store(true, Ordering::Release);
+            }
+            notify(
+                host,
+                chat_feedback,
+                if cfg.block_esp.enabled {
+                    "[Suite] Block ESP: ON"
+                } else {
+                    "[Suite] Block ESP: OFF"
+                },
+            );
+        }
+
         // 2. Persist hotkey changes, refresh X-Ray visibility, & drive Elytra + NewChunks scans
         if cfg_dirty {
             sync_atomics(&cfg);
@@ -2103,6 +2295,19 @@ impl Hooks for Mod {
                 } else {
                     guard.newchunks_scan_cooldown = 0;
                     NEWCHUNKS_SCAN_DUE.store(false, Ordering::Relaxed);
+                }
+
+                // Schedule Block ESP incremental chunk scans every 5 ticks while enabled.
+                if in_world && guard.cfg.block_esp.enabled {
+                    if guard.block_esp_scan_cooldown == 0 {
+                        guard.block_esp_scan_cooldown = BLOCK_ESP_SCAN_INTERVAL_TICKS;
+                        BLOCK_ESP_SCAN_DUE.store(true, Ordering::Release);
+                    } else {
+                        guard.block_esp_scan_cooldown -= 1;
+                    }
+                } else {
+                    guard.block_esp_scan_cooldown = 0;
+                    BLOCK_ESP_SCAN_DUE.store(false, Ordering::Relaxed);
                 }
 
                 let alerts = guard.elytra_tracker.take_alerts();
