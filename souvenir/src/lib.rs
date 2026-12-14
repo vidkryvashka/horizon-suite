@@ -33,6 +33,7 @@ mod panel;
 mod render;
 mod scaffold;
 mod timer;
+mod waypoints;
 mod xray;
 
 use std::collections::{HashMap, HashSet};
@@ -55,20 +56,22 @@ use keybinds::{
     DEFAULT_KEY_AUTOFISH, DEFAULT_KEY_BLOCK_ESP, DEFAULT_KEY_BOATFLY, DEFAULT_KEY_BRIDGING,
     DEFAULT_KEY_ELYTRA, DEFAULT_KEY_ESP, DEFAULT_KEY_FREECAM, DEFAULT_KEY_GAMMA, DEFAULT_KEY_MENU,
     DEFAULT_KEY_NEWCHUNKS, DEFAULT_KEY_NOFOG, DEFAULT_KEY_SCAFFOLD, DEFAULT_KEY_TIMER,
-    DEFAULT_KEY_XRAY, KEY_AUTOFISH, KEY_BLOCK_ESP, KEY_BOATFLY, KEY_BRIDGING, KEY_ELYTRA, KEY_ESP,
-    KEY_FREECAM, KEY_GAMMA, KEY_MENU, KEY_NEWCHUNKS, KEY_NOFOG, KEY_SCAFFOLD, KEY_TIMER, KEY_XRAY,
+    DEFAULT_KEY_WAYPOINT_ADD, DEFAULT_KEY_WAYPOINTS, DEFAULT_KEY_XRAY, KEY_AUTOFISH, KEY_BLOCK_ESP,
+    KEY_BOATFLY, KEY_BRIDGING, KEY_ELYTRA, KEY_ESP, KEY_FREECAM, KEY_GAMMA, KEY_MENU,
+    KEY_NEWCHUNKS, KEY_NOFOG, KEY_SCAFFOLD, KEY_TIMER, KEY_WAYPOINT_ADD, KEY_WAYPOINTS, KEY_XRAY,
     SuiteKeybinds,
 };
 use mod_api::{
     self, BlockMetadata, BlockPart, BlockRenderVisibilityEvent, CameraPoseEvent, CameraType,
-    ClientDisconnectingEvent, ClientHost, ClientLevelUnloadEvent, ClientTickPostEvent, ConfigPath,
-    DrawContext, EntityOutlineEvent, Flow, FogType, GuiRenderPostEvent, Hand, Hooks,
-    HostBlockStates, HostSide, Identifier, InputKeyEvent, InteractionAttempt, InteractionKey,
-    InteractionKeyMappingTriggeredEvent, KeyAction, KeyRegistration, LevelRef, LoopContext,
-    MouseScrollingEvent, MovementInputEvent, PlaySoundEvent, PlayerRef, Registrar,
-    RegistrationContext, RenderFogEvent, RenderLevelStage, RenderLevelStageEvent,
-    RenderNameTagEvent, RenderPlayerPreEvent, RightClickItemEvent, ScreenClosingEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    ClientChatEvent, ClientDisconnectingEvent, ClientHost, ClientLevelUnloadEvent,
+    ClientTickPostEvent, ConfigPath, DrawContext, EntityOutlineEvent, Flow, FogType,
+    GuiRenderPostEvent, Hand, Hooks, HostBlockStates, HostSide, Identifier, InputKeyEvent,
+    InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent, KeyAction,
+    KeyRegistration, LevelRef, LoopContext, MouseScrollingEvent, MovementInputEvent,
+    PlaySoundEvent, PlayerRef, Registrar, RegistrationContext, RenderFogEvent, RenderLevelStage,
+    RenderLevelStageEvent, RenderNameTagEvent, RenderPlayerPreEvent, RightClickItemEvent,
+    ScreenCharTypedPreEvent, ScreenClosingEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
     ServerboundPlayPacket, Text, TickTargetMillisEvent, WorldDepth, WorldLine, WorldQuad,
 };
@@ -82,6 +85,11 @@ use render::{
 use scaffold::{
     ScaffoldController, ScaffoldSettings, encode_set_carried_item, find_placement,
     is_scaffold_block, should_safe_walk,
+};
+use waypoints::{
+    BACKUPS_DIR, COORDS_BACKUP_FILE, ResolvedWaypoint, WAYPOINTS_BACKUP_FILE, WAYPOINTS_FILE,
+    Waypoint, WaypointSettings, WaypointStore, WpCommand, build_world_key,
+    format_timestamp_compact, parse_chat_command, unix_now_secs,
 };
 use xray::{Settings as XraySettings, should_hide};
 
@@ -161,6 +169,10 @@ struct SharedState {
     boatfly_input: BoatFlyInput,
     scaffold_ctrl: ScaffoldController,
     scaffold_jumping: bool,
+    waypoints_loaded: bool,
+    waypoints: WaypointStore,
+    player_was_alive: bool,
+    last_alive_pos: Option<[i32; 3]>,
 }
 
 impl Default for SharedState {
@@ -191,6 +203,10 @@ impl Default for SharedState {
             boatfly_input: BoatFlyInput::default(),
             scaffold_ctrl: ScaffoldController::default(),
             scaffold_jumping: false,
+            waypoints_loaded: false,
+            waypoints: WaypointStore::default(),
+            player_was_alive: false,
+            last_alive_pos: None,
         }
     }
 }
@@ -258,19 +274,145 @@ fn sync_atomics(cfg: &SuiteConfig) {
 }
 
 fn ensure_config_loaded(host: &dyn ClientHost, guard: &mut SharedState) {
-    if guard.config_loaded {
-        return;
+    if !guard.config_loaded {
+        guard.config_loaded = true;
+        if let Some(loaded) = load_config_from_disk(host) {
+            guard.cfg = loaded;
+        } else if let Some(migrated) = load_legacy_config_from_disk(host) {
+            guard.cfg = migrated;
+            save_config_to_disk(host, &guard.cfg);
+        } else {
+            save_config_to_disk(host, &guard.cfg);
+        }
+        sync_atomics(&guard.cfg);
     }
-    guard.config_loaded = true;
-    if let Some(loaded) = load_config_from_disk(host) {
-        guard.cfg = loaded;
-    } else if let Some(migrated) = load_legacy_config_from_disk(host) {
-        guard.cfg = migrated;
-        save_config_to_disk(host, &guard.cfg);
-    } else {
-        save_config_to_disk(host, &guard.cfg);
+    if !guard.waypoints_loaded {
+        guard.waypoints_loaded = true;
+        if let Some(loaded) = load_waypoints_from_disk(host) {
+            guard.waypoints.replace_all(loaded);
+        } else {
+            save_waypoints_and_coords(host, &guard.waypoints, true);
+        }
     }
-    sync_atomics(&guard.cfg);
+}
+
+fn waypoints_path() -> ConfigPath {
+    ConfigPath::new(WAYPOINTS_FILE).expect("static waypoints path is valid")
+}
+
+fn waypoints_backup_path() -> ConfigPath {
+    ConfigPath::new(WAYPOINTS_BACKUP_FILE).expect("static waypoints backup path is valid")
+}
+
+fn coords_backup_path() -> ConfigPath {
+    ConfigPath::new(COORDS_BACKUP_FILE).expect("static coords backup path is valid")
+}
+
+fn load_waypoints_from_disk(host: &dyn ClientHost) -> Option<Vec<Waypoint>> {
+    let files = host.config_files();
+    if let Ok(bytes) = files.read(&waypoints_path()) {
+        let text = String::from_utf8_lossy(&bytes);
+        return Some(WaypointStore::from_toml(&text));
+    }
+    if let Ok(bytes) = files.read(&waypoints_backup_path()) {
+        let text = String::from_utf8_lossy(&bytes);
+        return Some(WaypointStore::from_toml(&text));
+    }
+    None
+}
+
+fn save_waypoints_and_coords(
+    host: &dyn ClientHost,
+    store: &WaypointStore,
+    update_rolling_backup: bool,
+) {
+    let files = host.config_files();
+    let toml = store.to_toml();
+    if let Err(err) = files.write(&waypoints_path(), toml.as_bytes()) {
+        eprintln!("[{ID}] failed to save config/{WAYPOINTS_FILE}: {err:?}");
+    }
+    if update_rolling_backup
+        && let Err(err) = files.write(&waypoints_backup_path(), toml.as_bytes())
+    {
+        eprintln!("[{ID}] failed to save config/{WAYPOINTS_BACKUP_FILE}: {err:?}");
+    }
+    let txt = store.to_coords_backup_txt(unix_now_secs());
+    if let Err(err) = files.write(&coords_backup_path(), txt.as_bytes()) {
+        eprintln!("[{ID}] failed to save config/{COORDS_BACKUP_FILE}: {err:?}");
+    }
+}
+
+fn backup_waypoints_snapshot(
+    host: &dyn ClientHost,
+    store: &WaypointStore,
+) -> Result<(String, String), String> {
+    let now = unix_now_secs();
+    let ts = format_timestamp_compact(now);
+    let files = host.config_files();
+    let toml = store.to_toml();
+    let txt = store.to_coords_backup_txt(now);
+
+    let _ = files.write(&waypoints_backup_path(), toml.as_bytes());
+    let _ = files.write(&coords_backup_path(), txt.as_bytes());
+
+    let snap_toml_rel = format!("{BACKUPS_DIR}/waypoints-{ts}.toml");
+    let snap_txt_rel = format!("{BACKUPS_DIR}/coords-{ts}.txt");
+    let snap_toml_path = ConfigPath::new(&snap_toml_rel).map_err(|e| format!("{e:?}"))?;
+    let snap_txt_path = ConfigPath::new(&snap_txt_rel).map_err(|e| format!("{e:?}"))?;
+    files
+        .write(&snap_toml_path, toml.as_bytes())
+        .map_err(|e| format!("{e:?}"))?;
+    files
+        .write(&snap_txt_path, txt.as_bytes())
+        .map_err(|e| format!("{e:?}"))?;
+    Ok((snap_toml_rel, snap_txt_rel))
+}
+
+fn restore_waypoints_from_backup(
+    host: &dyn ClientHost,
+    store: &mut WaypointStore,
+) -> Result<usize, String> {
+    let bytes = host
+        .config_files()
+        .read(&waypoints_backup_path())
+        .map_err(|e| format!("Backup file not readable ({e:?})"))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let parsed = WaypointStore::from_toml(&text);
+    let added = store.restore_merge(parsed);
+    if added > 0 {
+        save_waypoints_and_coords(host, store, false);
+    }
+    Ok(added)
+}
+
+fn sync_waypoint_world(host: &dyn ClientHost, guard: &mut SharedState) {
+    if let Some(srv) = host.client_session().client_server() {
+        let key = build_world_key(
+            srv.save_folder.as_deref(),
+            srv.address.as_deref(),
+            srv.name.as_deref(),
+            srv.integrated_local,
+        );
+        guard.waypoints.set_world(key);
+    }
+}
+
+fn current_player_block_pos(host: &dyn ClientHost) -> Option<[i32; 3]> {
+    let pos = host
+        .local_player()
+        .and_then(|p| p.entity().position(host))
+        .or_else(|| host.camera().map(|c| c.position))?;
+    Some([
+        pos[0].floor() as i32,
+        pos[1].floor() as i32,
+        pos[2].floor() as i32,
+    ])
+}
+
+fn current_player_pos(host: &dyn ClientHost) -> Option<[f64; 3]> {
+    host.local_player()
+        .and_then(|p| p.entity().position(host))
+        .or_else(|| host.camera().map(|c| c.position))
 }
 
 fn apply_panel_action(host: &dyn ClientHost, action: PanelAction, guard: &mut SharedState) {
@@ -321,11 +463,71 @@ fn apply_panel_action(host: &dyn ClientHost, action: PanelAction, guard: &mut Sh
         BLOCK_ESP_SCAN_DUE.store(true, Ordering::Release);
     }
 
+    if action.add_waypoint_here {
+        sync_waypoint_world(host, guard);
+        let draft = guard.panel.take_waypoint_name_draft();
+        if let Some(pos) = current_player_block_pos(host) {
+            let name_opt = if draft.trim().is_empty() {
+                None
+            } else {
+                Some(draft.as_str())
+            };
+            let color = guard.cfg.waypoints.default_color;
+            let _ = guard.waypoints.add(name_opt, pos, color, unix_now_secs());
+            save_waypoints_and_coords(host, &guard.waypoints, true);
+            guard.panel.set_status("Waypoint saved & backed up!");
+        } else {
+            guard.panel.set_status("Join a world to add waypoints");
+        }
+    }
+
+    if action.backup_waypoints_now {
+        match backup_waypoints_snapshot(host, &guard.waypoints) {
+            Ok(_) => guard.panel.set_status("Coords backup snapshot saved!"),
+            Err(_) => guard.panel.set_status("Backup write failed"),
+        }
+    }
+
+    if action.restore_waypoints_backup {
+        match restore_waypoints_from_backup(host, &mut guard.waypoints) {
+            Ok(0) => guard.panel.set_status("Backup already up to date"),
+            Ok(_) => guard.panel.set_status("Restored missing waypoints!"),
+            Err(_) => guard.panel.set_status("No backup file found"),
+        }
+    }
+
+    if let Some(id) = action.toggle_waypoint_id
+        && guard.waypoints.toggle_visible(id).is_some()
+    {
+        save_waypoints_and_coords(host, &guard.waypoints, false);
+        guard.panel.set_status("Updated waypoint visibility");
+    }
+
+    if let Some(id) = action.delete_waypoint_id {
+        let toml = guard.waypoints.to_toml();
+        let _ = host
+            .config_files()
+            .write(&waypoints_backup_path(), toml.as_bytes());
+        if guard.waypoints.remove(id).is_some() {
+            save_waypoints_and_coords(host, &guard.waypoints, false);
+            guard
+                .panel
+                .set_status("Deleted (recoverable via Restore)");
+        }
+    }
+
     if action.close_panel {
         guard.close_panel_requested = true;
     }
     if action.toggle_freecam {
         guard.toggle_freecam_requested = true;
+    }
+}
+
+/// Mixin entrypoint: updates the active dimension ID whenever the player switches dimensions.
+pub fn set_current_dimension(dim_id: &str) {
+    if let Ok(mut guard) = state().lock() {
+        guard.waypoints.set_dimension(dim_id);
     }
 }
 
@@ -673,6 +875,8 @@ fn reset_world_state() {
         guard.boatfly_input = BoatFlyInput::default();
         guard.scaffold_ctrl.reset();
         guard.scaffold_jumping = false;
+        guard.player_was_alive = false;
+        guard.last_alive_pos = None;
     }
 }
 
@@ -1440,6 +1644,362 @@ fn draw_elytra_hud(
     }
 }
 
+fn draw_waypoints_world(
+    host: &dyn ClientHost,
+    event: &mut RenderLevelStageEvent<'_>,
+    cfg: WaypointSettings,
+    waypoints: &[ResolvedWaypoint],
+) {
+    if !cfg.enabled
+        || waypoints.is_empty()
+        || (!cfg.show_beacon && !cfg.show_box && !cfg.show_tracers)
+    {
+        return;
+    }
+
+    let cam_pos = event.view.camera;
+    let camera_far = f64::from(f32::from_bits(CAMERA_FAR_BITS.load(Ordering::Relaxed)));
+    let safe_far = (camera_far * 0.78).clamp(96.0, 1600.0);
+    let depth = if cfg.through_walls {
+        WorldDepth::ThroughWalls
+    } else {
+        WorldDepth::Tested
+    };
+
+    let tracer_from = if cfg.show_tracers {
+        host.camera()
+            .map(|c| tracer_origin(cam_pos, c.yaw, c.pitch))
+    } else {
+        None
+    };
+
+    let usage = event.draw.usage();
+    let mut line_budget = usage.line_capacity.saturating_sub(usage.lines) as usize;
+    let mut quad_budget = usage.quad_capacity.saturating_sub(usage.quads) as usize;
+
+    let mut lines: Vec<WorldLine> = Vec::new();
+    let mut quads: Vec<WorldQuad> = Vec::new();
+
+    for wp in waypoints {
+        let (draw_center, is_distant) = project_within_far(cam_pos, wp.world_pos, safe_far);
+        let rgb = wp.color;
+
+        if cfg.show_box {
+            let half = if is_distant { 2.2 } else { 0.5 };
+            let bmin = [
+                draw_center[0] - half,
+                draw_center[1] - half,
+                draw_center[2] - half,
+            ];
+            let bmax = [
+                draw_center[0] + half,
+                draw_center[1] + half,
+                draw_center[2] + half,
+            ];
+            if quad_budget >= 6 {
+                let fill_color = pack_argb(rgb, 0.22);
+                for corners in box_faces(bmin, bmax) {
+                    quads.push(WorldQuad::new(corners, fill_color, depth));
+                }
+                quad_budget -= 6;
+            }
+            if line_budget >= 12 {
+                let edge_color = pack_argb(rgb, 1.0);
+                for (from, to) in box_edges(bmin, bmax) {
+                    lines.push(WorldLine::new(from, to, edge_color, cfg.line_width, depth));
+                }
+                line_budget -= 12;
+            }
+        }
+
+        if cfg.show_beacon {
+            let y0 = -64.0f64;
+            let y1 = 320.0f64;
+            if line_budget >= 1 {
+                lines.push(WorldLine::new(
+                    [draw_center[0], y0, draw_center[2]],
+                    [draw_center[0], y1, draw_center[2]],
+                    pack_argb(rgb, 0.90),
+                    (cfg.line_width + 0.6).min(5.0),
+                    depth,
+                ));
+                line_budget -= 1;
+            }
+            if quad_budget >= 4 {
+                let draw_dist = ((draw_center[0] - cam_pos[0]).powi(2)
+                    + (draw_center[2] - cam_pos[2]).powi(2))
+                .sqrt();
+                let r = if is_distant {
+                    (draw_dist * 0.0045).clamp(0.45, 2.2)
+                } else {
+                    (draw_dist * 0.003).clamp(0.16, 0.9)
+                };
+                let cx = draw_center[0];
+                let cz = draw_center[2];
+                let col = pack_argb(rgb, 0.14);
+                let faces = [
+                    [
+                        [cx - r, y0, cz - r],
+                        [cx + r, y0, cz - r],
+                        [cx + r, y1, cz - r],
+                        [cx - r, y1, cz - r],
+                    ],
+                    [
+                        [cx + r, y0, cz + r],
+                        [cx - r, y0, cz + r],
+                        [cx - r, y1, cz + r],
+                        [cx + r, y1, cz + r],
+                    ],
+                    [
+                        [cx - r, y0, cz + r],
+                        [cx - r, y0, cz - r],
+                        [cx - r, y1, cz - r],
+                        [cx - r, y1, cz + r],
+                    ],
+                    [
+                        [cx + r, y0, cz - r],
+                        [cx + r, y0, cz + r],
+                        [cx + r, y1, cz + r],
+                        [cx + r, y1, cz - r],
+                    ],
+                ];
+                for corners in faces {
+                    quads.push(WorldQuad::new(corners, col, depth));
+                }
+                quad_budget -= 4;
+            }
+        }
+
+        if let Some(from) = tracer_from
+            && line_budget >= 1
+        {
+            lines.push(WorldLine::new(
+                from,
+                draw_center,
+                pack_argb(rgb, 0.85),
+                cfg.line_width,
+                WorldDepth::ThroughWalls,
+            ));
+            line_budget -= 1;
+        }
+    }
+
+    if !quads.is_empty() {
+        let _ = event.draw.quads(&quads);
+    }
+    if !lines.is_empty() {
+        let _ = event.draw.lines(&lines);
+    }
+}
+
+fn draw_waypoints_labels(
+    host: &dyn ClientHost,
+    ctx: &mut dyn DrawContext,
+    cfg: WaypointSettings,
+    cam_pos: [f64; 3],
+    waypoints: &[ResolvedWaypoint],
+) {
+    if !cfg.enabled || !cfg.show_labels || waypoints.is_empty() {
+        return;
+    }
+    let size = ctx.size();
+    let sw = size[0];
+    let sh = size[1];
+    if sw <= 1.0 || sh <= 1.0 {
+        return;
+    }
+
+    let camera_far = f64::from(f32::from_bits(CAMERA_FAR_BITS.load(Ordering::Relaxed)));
+    let safe_far = (camera_far * 0.78).clamp(96.0, 1600.0);
+
+    // Draw farthest-first so closer waypoint labels render on top.
+    for wp in waypoints.iter().rev() {
+        let target_anchor = [wp.world_pos[0], wp.world_pos[1] + 1.4, wp.world_pos[2]];
+        let (projected_anchor, _) = project_within_far(cam_pos, target_anchor, safe_far);
+        let Some(ndc) = host.project(projected_anchor) else {
+            continue;
+        };
+        let sx = (ndc[0] + 1.0) * 0.5 * sw;
+        let sy = (1.0 - ndc[1]) * 0.5 * sh;
+        if sx < -100.0 || sx > sw + 100.0 || sy < -50.0 || sy > sh + 50.0 {
+            continue;
+        }
+
+        let dist_i = wp.dist.round() as i64;
+        let line1 = match wp.cross_dim_tag {
+            Some(tag) => format!("{} [{tag}] ({dist_i}m)", wp.name),
+            None => format!("{} ({dist_i}m)", wp.name),
+        };
+        let line2 = if cfg.show_coords {
+            Some(format!("{}, {}, {}", wp.coords[0], wp.coords[1], wp.coords[2]))
+        } else {
+            None
+        };
+
+        let w1 = ctx.text_width(&line1);
+        let w2 = line2.as_deref().map(|s| ctx.text_width(s)).unwrap_or(0.0);
+        let pad_x = 5.0f32;
+        let pad_y = 3.0f32;
+        let box_w = w1.max(w2) + pad_x * 2.0 + 3.0;
+        let box_h = if line2.is_some() { 22.0 } else { 13.0 };
+
+        let bx = (sx - box_w * 0.5).floor();
+        let by = (sy - box_h).floor();
+
+        let accent = 0xFF00_0000 | (wp.color & 0x00FF_FFFF);
+        ctx.fill([bx - 1.0, by - 1.0, box_w + 2.0, box_h + 2.0], 0xAA0B_0F16);
+        ctx.fill([bx, by, box_w, box_h], 0xCC10_151E);
+        ctx.fill([bx, by, 2.5, box_h], accent);
+
+        ctx.text(&line1, [bx + 3.0 + pad_x, by + pad_y], 0xFFF8_FAFC, true);
+        if let Some(ref l2) = line2 {
+            ctx.text(l2, [bx + 3.0 + pad_x, by + pad_y + 10.0], 0xFF94_A3B8, true);
+        }
+    }
+}
+
+fn handle_waypoint_chat_command(host: &mut dyn ClientHost, cmd: WpCommand) {
+    match cmd {
+        WpCommand::Help => {
+            let lines = [
+                "[Souvenir] Waypoint commands:",
+                "  .wp add [name] [x y z] - Add waypoint (defaults to your position)",
+                "  .wp del <name>         - Delete waypoint (auto-backed up first)",
+                "  .wp toggle <name>      - Show/hide waypoint",
+                "  .wp list               - List saved waypoints & coordinates",
+                "  .wp backup             - Save timestamped coords backup file now",
+                "  .wp restore            - Restore missing waypoints from backup",
+            ];
+            for line in lines {
+                let _ = host.chat_line(Text::literal(line));
+            }
+        }
+        WpCommand::Add { name, coords } => {
+            let pos = coords.or_else(|| current_player_block_pos(&*host));
+            let Some(pos) = pos else {
+                let _ = host.chat_line(Text::literal("[Souvenir] Cannot determine position."));
+                return;
+            };
+            let msg = if let Ok(mut guard) = state().lock() {
+                ensure_config_loaded(&*host, &mut guard);
+                sync_waypoint_world(&*host, &mut guard);
+                let color = guard.cfg.waypoints.default_color;
+                let wp = guard
+                    .waypoints
+                    .add(name.as_deref(), pos, color, unix_now_secs());
+                save_waypoints_and_coords(&*host, &guard.waypoints, true);
+                format!(
+                    "[Souvenir] Added waypoint '{}' at {}, {}, {} [{}] (saved & backed up)",
+                    wp.name,
+                    wp.x,
+                    wp.y,
+                    wp.z,
+                    Waypoint::dim_short_tag(&wp.dimension)
+                )
+            } else {
+                return;
+            };
+            let _ = host.chat_line(Text::literal(msg));
+        }
+        WpCommand::Remove(name) => {
+            let msg = if let Ok(mut guard) = state().lock() {
+                ensure_config_loaded(&*host, &mut guard);
+                let toml = guard.waypoints.to_toml();
+                let _ = host
+                    .config_files()
+                    .write(&waypoints_backup_path(), toml.as_bytes());
+                if let Some(removed) = guard.waypoints.remove_by_name(&name) {
+                    save_waypoints_and_coords(&*host, &guard.waypoints, false);
+                    format!(
+                        "[Souvenir] Removed waypoint '{}' ({}, {}, {}). Use .wp restore to undo.",
+                        removed.name, removed.x, removed.y, removed.z
+                    )
+                } else {
+                    format!("[Souvenir] No waypoint named '{name}' found.")
+                }
+            } else {
+                return;
+            };
+            let _ = host.chat_line(Text::literal(msg));
+        }
+        WpCommand::Toggle(name) => {
+            let msg = if let Ok(mut guard) = state().lock() {
+                ensure_config_loaded(&*host, &mut guard);
+                if let Some((actual, vis)) = guard.waypoints.toggle_by_name(&name) {
+                    save_waypoints_and_coords(&*host, &guard.waypoints, false);
+                    format!(
+                        "[Souvenir] Waypoint '{actual}': {}",
+                        if vis { "SHOWN" } else { "HIDDEN" }
+                    )
+                } else {
+                    format!("[Souvenir] No waypoint named '{name}' found.")
+                }
+            } else {
+                return;
+            };
+            let _ = host.chat_line(Text::literal(msg));
+        }
+        WpCommand::List => {
+            let origin = current_player_pos(&*host);
+            let lines: Vec<String> = if let Ok(mut guard) = state().lock() {
+                ensure_config_loaded(&*host, &mut guard);
+                sync_waypoint_world(&*host, &mut guard);
+                let entries = guard.waypoints.panel_entries(guard.cfg.waypoints, origin);
+                if entries.is_empty() {
+                    vec!["[Souvenir] No waypoints saved for this world yet.".to_owned()]
+                } else {
+                    let mut out = vec![format!(
+                        "[Souvenir] Waypoints ({} shown, {} total):",
+                        entries.len(),
+                        guard.waypoints.len()
+                    )];
+                    for e in entries.into_iter().take(20) {
+                        let vis = if e.visible { "" } else { " [HIDDEN]" };
+                        out.push(format!(
+                            "  - {} [{}] {} ({}){vis}",
+                            e.name, e.dim_tag, e.coords, e.dist
+                        ));
+                    }
+                    out
+                }
+            } else {
+                return;
+            };
+            for line in lines {
+                let _ = host.chat_line(Text::literal(line));
+            }
+        }
+        WpCommand::Backup => {
+            let msg = if let Ok(mut guard) = state().lock() {
+                ensure_config_loaded(&*host, &mut guard);
+                match backup_waypoints_snapshot(&*host, &guard.waypoints) {
+                    Ok((toml_p, txt_p)) => format!(
+                        "[Souvenir] Backed up {} waypoint(s) to config/{txt_p} & config/{toml_p}",
+                        guard.waypoints.len()
+                    ),
+                    Err(e) => format!("[Souvenir] Waypoint backup failed: {e}"),
+                }
+            } else {
+                return;
+            };
+            let _ = host.chat_line(Text::literal(msg));
+        }
+        WpCommand::Restore => {
+            let msg = if let Ok(mut guard) = state().lock() {
+                ensure_config_loaded(&*host, &mut guard);
+                match restore_waypoints_from_backup(&*host, &mut guard.waypoints) {
+                    Ok(0) => "[Souvenir] All backed-up waypoints are already present.".to_owned(),
+                    Ok(n) => format!("[Souvenir] Restored {n} waypoint(s) from backup!"),
+                    Err(e) => format!("[Souvenir] Restore failed: {e}"),
+                }
+            } else {
+                return;
+            };
+            let _ = host.chat_line(Text::literal(msg));
+        }
+    }
+}
+
 #[mod_api::horizon_mod]
 impl Hooks for Mod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
@@ -1470,6 +2030,10 @@ impl Hooks for Mod {
                 .label("key.souvenir.scaffold_toggle"),
             KeyRegistration::new(KEY_BLOCK_ESP, DEFAULT_KEY_BLOCK_ESP)
                 .label("key.souvenir.block_esp_toggle"),
+            KeyRegistration::new(KEY_WAYPOINTS, DEFAULT_KEY_WAYPOINTS)
+                .label("key.souvenir.waypoints_toggle"),
+            KeyRegistration::new(KEY_WAYPOINT_ADD, DEFAULT_KEY_WAYPOINT_ADD)
+                .label("key.souvenir.waypoint_add"),
         ];
         for key in keys {
             r.register_key_mapping(key);
@@ -1704,6 +2268,19 @@ impl Hooks for Mod {
         Flow::Continue
     }
 
+    fn client_chat(&self, host: &mut dyn ClientHost, event: &mut ClientChatEvent<'_>) -> Flow {
+        let Some(parsed) = parse_chat_command(event.message) else {
+            return Flow::Continue;
+        };
+        match parsed {
+            Ok(cmd) => handle_waypoint_chat_command(host, cmd),
+            Err(err) => {
+                let _ = host.chat_line(Text::literal(format!("[Souvenir] {err}")));
+            }
+        }
+        Flow::Cancel
+    }
+
     // --- Custom Config Panel Screen Hooks ---
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
@@ -1711,10 +2288,12 @@ impl Hooks for Mod {
             return;
         }
         let _ = host.apply_screen_blur();
+        let origin = current_player_pos(host);
         let Ok(mut guard) = state().lock() else {
             return;
         };
         ensure_config_loaded(host, &mut guard);
+        sync_waypoint_world(host, &mut guard);
         let cfg_snapshot = guard.cfg.clone();
         let kb_snapshot = guard.keybinds.clone();
         let elytra_seed_status = guard.elytra_tracker.seed_status_label(cfg_snapshot.elytra);
@@ -1722,12 +2301,24 @@ impl Hooks for Mod {
         let block_esp_count = guard
             .block_esp_tracker
             .tracked_count(cfg_snapshot.block_esp);
+        let wp_entries = guard
+            .waypoints
+            .panel_entries(cfg_snapshot.waypoints, origin);
+        let wp_world_label = format!(
+            "{} ({})",
+            guard.waypoints.current_world(),
+            Waypoint::dim_display_name(guard.waypoints.current_dimension())
+        );
+        let wp_total = guard.waypoints.len();
         let ctx = PanelContext {
             freecam_active: freecam::active(),
             keybinds: &kb_snapshot,
             elytra_seed_status,
             newchunks_counts,
             block_esp_count,
+            waypoints: &wp_entries,
+            waypoint_world_label: &wp_world_label,
+            waypoint_total_count: wp_total,
         };
         let mut canvas = DrawContextCanvas(event.draw);
         guard
@@ -1743,21 +2334,33 @@ impl Hooks for Mod {
         if host.mod_screen() != Some(ID) {
             return Flow::Continue;
         }
+        let origin = current_player_pos(host);
         let Ok(mut guard) = state().lock() else {
             return Flow::Cancel;
         };
         ensure_config_loaded(host, &mut guard);
+        sync_waypoint_world(host, &mut guard);
         let mut cfg = guard.cfg.clone();
         let kb_snapshot = guard.keybinds.clone();
         let elytra_seed_status = guard.elytra_tracker.seed_status_label(cfg.elytra);
         let newchunks_counts = guard.newchunks_tracker.counts();
         let block_esp_count = guard.block_esp_tracker.tracked_count(cfg.block_esp);
+        let wp_entries = guard.waypoints.panel_entries(cfg.waypoints, origin);
+        let wp_world_label = format!(
+            "{} ({})",
+            guard.waypoints.current_world(),
+            Waypoint::dim_display_name(guard.waypoints.current_dimension())
+        );
+        let wp_total = guard.waypoints.len();
         let ctx = PanelContext {
             freecam_active: freecam::active(),
             keybinds: &kb_snapshot,
             elytra_seed_status,
             newchunks_counts,
             block_esp_count,
+            waypoints: &wp_entries,
+            waypoint_world_label: &wp_world_label,
+            waypoint_total_count: wp_total,
         };
         let action = guard
             .panel
@@ -1779,6 +2382,7 @@ impl Hooks for Mod {
         if host.mod_screen() != Some(ID) {
             return Flow::Continue;
         }
+        let origin = current_player_pos(host);
         let Ok(mut guard) = state().lock() else {
             return Flow::Cancel;
         };
@@ -1787,12 +2391,22 @@ impl Hooks for Mod {
         let elytra_seed_status = guard.elytra_tracker.seed_status_label(cfg.elytra);
         let newchunks_counts = guard.newchunks_tracker.counts();
         let block_esp_count = guard.block_esp_tracker.tracked_count(cfg.block_esp);
+        let wp_entries = guard.waypoints.panel_entries(cfg.waypoints, origin);
+        let wp_world_label = format!(
+            "{} ({})",
+            guard.waypoints.current_world(),
+            Waypoint::dim_display_name(guard.waypoints.current_dimension())
+        );
+        let wp_total = guard.waypoints.len();
         let ctx = PanelContext {
             freecam_active: freecam::active(),
             keybinds: &kb_snapshot,
             elytra_seed_status,
             newchunks_counts,
             block_esp_count,
+            waypoints: &wp_entries,
+            waypoint_world_label: &wp_world_label,
+            waypoint_total_count: wp_total,
         };
         let action = guard.panel.mouse_dragged(event.screen.mouse, &mut cfg, ctx);
         guard.cfg = cfg;
@@ -1822,6 +2436,7 @@ impl Hooks for Mod {
         if host.mod_screen() != Some(ID) {
             return Flow::Continue;
         }
+        let origin = current_player_pos(host);
         if let Ok(mut guard) = state().lock() {
             let cfg_snapshot = guard.cfg.clone();
             let kb_snapshot = guard.keybinds.clone();
@@ -1830,12 +2445,24 @@ impl Hooks for Mod {
             let block_esp_count = guard
                 .block_esp_tracker
                 .tracked_count(cfg_snapshot.block_esp);
+            let wp_entries = guard
+                .waypoints
+                .panel_entries(cfg_snapshot.waypoints, origin);
+            let wp_world_label = format!(
+                "{} ({})",
+                guard.waypoints.current_world(),
+                Waypoint::dim_display_name(guard.waypoints.current_dimension())
+            );
+            let wp_total = guard.waypoints.len();
             let ctx = PanelContext {
                 freecam_active: freecam::active(),
                 keybinds: &kb_snapshot,
                 elytra_seed_status,
                 newchunks_counts,
                 block_esp_count,
+                waypoints: &wp_entries,
+                waypoint_world_label: &wp_world_label,
+                waypoint_total_count: wp_total,
             };
             let _ =
                 guard
@@ -1843,6 +2470,22 @@ impl Hooks for Mod {
                     .mouse_scrolled(event.screen.mouse, event.scroll[1], &cfg_snapshot, ctx);
         }
         Flow::Cancel
+    }
+
+    fn screen_char_typed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenCharTypedPreEvent<'_>,
+    ) -> Flow {
+        if host.mod_screen() != Some(ID) {
+            return Flow::Continue;
+        }
+        if let Ok(mut guard) = state().lock()
+            && guard.panel.char_typed(event.c)
+        {
+            return Flow::Cancel;
+        }
+        Flow::Continue
     }
 
     fn screen_key_pressed_pre(
@@ -1853,12 +2496,16 @@ impl Hooks for Mod {
         if host.mod_screen() != Some(ID) {
             return Flow::Continue;
         }
-        if !event.repeat
-            && let Ok(mut guard) = state().lock()
-            && guard.keybinds.matches_menu_key(&event.key)
-        {
-            guard.close_panel_requested = true;
-            return Flow::Cancel;
+        if let Ok(mut guard) = state().lock() {
+            if guard.panel.is_text_focused() {
+                let action = guard.panel.key_pressed(&event.key);
+                apply_panel_action(host, action, &mut guard);
+                return Flow::Cancel;
+            }
+            if !event.repeat && guard.keybinds.matches_menu_key(&event.key) {
+                guard.close_panel_requested = true;
+                return Flow::Cancel;
+            }
         }
         Flow::Continue
     }
@@ -1932,6 +2579,8 @@ impl Hooks for Mod {
             nc_targets,
             block_esp_cfg,
             block_esp_targets,
+            wp_cfg,
+            wp_targets,
         ) = match state().lock() {
             Ok(g) => {
                 let e_targets = if g.cfg.elytra.enabled {
@@ -1958,6 +2607,11 @@ impl Hooks for Mod {
                 } else {
                     Vec::new()
                 };
+                let w_targets = if g.cfg.waypoints.enabled {
+                    g.waypoints.visible_for_render(g.cfg.waypoints, cam_pos)
+                } else {
+                    Vec::new()
+                };
                 (
                     g.cfg.esp,
                     g.seen_players.clone(),
@@ -1967,6 +2621,8 @@ impl Hooks for Mod {
                     n_targets,
                     g.cfg.block_esp,
                     b_targets,
+                    g.cfg.waypoints,
+                    w_targets,
                 )
             }
             Err(_) => (
@@ -1978,12 +2634,15 @@ impl Hooks for Mod {
                 Vec::new(),
                 BlockEspSettings::default(),
                 Vec::new(),
+                WaypointSettings::default(),
+                Vec::new(),
             ),
         };
         draw_newchunks(event, nc_cfg, player_y, &nc_targets);
         draw_block_esp(host, event, block_esp_cfg, &block_esp_targets);
         draw_player_esp(host, event, esp, &seen_players);
         draw_elytra_esp(host, event, elytra_cfg, &elytra_targets);
+        draw_waypoints_world(host, event, wp_cfg, &wp_targets);
     }
 
     fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
@@ -1998,10 +2657,13 @@ impl Hooks for Mod {
             .and_then(|p| p.entity().position(host))
             .unwrap_or(camera.position);
 
-        let snapshot = match state().lock() {
+        let (elytra_snapshot, wp_snapshot) = match state().lock() {
             Ok(g) => {
                 let cfg = g.cfg.elytra;
-                if !cfg.enabled || !cfg.show_hud || !g.elytra_tracker.active_for_dimension(cfg) {
+                let e_snap = if !cfg.enabled
+                    || !cfg.show_hud
+                    || !g.elytra_tracker.active_for_dimension(cfg)
+                {
                     None
                 } else {
                     let counts = g.elytra_tracker.counts();
@@ -2010,12 +2672,28 @@ impl Hooks for Mod {
                         .elytra_tracker
                         .visible_targets(cfg, origin, ELYTRA_HUD_MAX_ROWS);
                     Some((cfg, counts, has_seed, targets))
-                }
+                };
+                let w_cfg = g.cfg.waypoints;
+                let w_snap = if w_cfg.enabled && w_cfg.show_labels {
+                    let list = g.waypoints.visible_for_render(w_cfg, camera.position);
+                    if list.is_empty() {
+                        None
+                    } else {
+                        Some((w_cfg, list))
+                    }
+                } else {
+                    None
+                };
+                (e_snap, w_snap)
             }
-            Err(_) => None,
+            Err(_) => (None, None),
         };
 
-        if let Some((cfg, counts, has_seed, targets)) = snapshot {
+        if let Some((w_cfg, w_list)) = wp_snapshot {
+            draw_waypoints_labels(host, event.batch, w_cfg, camera.position, &w_list);
+        }
+
+        if let Some((cfg, counts, has_seed, targets)) = elytra_snapshot {
             draw_elytra_hud(
                 event.batch,
                 cfg,
@@ -2261,20 +2939,108 @@ impl Hooks for Mod {
             );
         }
 
+        while host.consume_click(ID, KEY_WAYPOINTS) {
+            cfg.waypoints.enabled = !cfg.waypoints.enabled;
+            cfg_dirty = true;
+            notify(
+                host,
+                chat_feedback,
+                if cfg.waypoints.enabled {
+                    "[Souvenir] Waypoints: ON"
+                } else {
+                    "[Souvenir] Waypoints: OFF"
+                },
+            );
+        }
+
+        while host.consume_click(ID, KEY_WAYPOINT_ADD) {
+            if let Some(pos) = current_player_block_pos(&*host)
+                && let Ok(mut guard) = state().lock()
+            {
+                sync_waypoint_world(&*host, &mut guard);
+                let wp = guard
+                    .waypoints
+                    .add(None, pos, cfg.waypoints.default_color, unix_now_secs());
+                save_waypoints_and_coords(&*host, &guard.waypoints, true);
+                let msg = format!(
+                    "[Souvenir] Waypoint '{}' saved at {}, {}, {} [{}]",
+                    wp.name,
+                    wp.x,
+                    wp.y,
+                    wp.z,
+                    Waypoint::dim_short_tag(&wp.dimension)
+                );
+                drop(guard);
+                notify(host, chat_feedback, &msg);
+            }
+        }
+
         // 2. Persist hotkey changes, refresh X-Ray visibility, & drive Elytra + NewChunks scans
         if cfg_dirty {
             sync_atomics(&cfg);
             save_config_to_disk(&*host, &cfg);
         }
 
-        let in_world = host.local_player().is_some();
-        let (needs_xray_refresh, elytra_alerts, elytra_chat_alerts) =
+        let player_opt = host.local_player();
+        let in_world = player_opt.is_some();
+        let living_state = player_opt.map(|p| {
+            let ro: &dyn ClientHost = &*host;
+            let alive = ro
+                .living(p.entity())
+                .map(|liv| {
+                    liv.alive(ro).unwrap_or(true) && liv.health(ro).map(|h| h > 0.0).unwrap_or(true)
+                })
+                .unwrap_or(true);
+            let bpos = p.entity().position(ro).map(|pos| {
+                [
+                    pos[0].floor() as i32,
+                    pos[1].floor() as i32,
+                    pos[2].floor() as i32,
+                ]
+            });
+            (alive, bpos)
+        });
+        let (needs_xray_refresh, elytra_alerts, elytra_chat_alerts, death_wp_msg) =
             if let Ok(mut guard) = state().lock() {
                 if cfg_dirty {
                     guard.cfg = cfg.clone();
                 }
                 let was_in_world = guard.in_world;
                 guard.in_world = in_world;
+                if in_world && !was_in_world {
+                    sync_waypoint_world(&*host, &mut guard);
+                }
+
+                // Auto Death Waypoint detection on alive -> dead transition.
+                let mut death_msg = None;
+                if let Some((alive, bpos)) = living_state {
+                    if alive {
+                        guard.player_was_alive = true;
+                        if let Some(p) = bpos {
+                            guard.last_alive_pos = Some(p);
+                        }
+                    } else if guard.player_was_alive {
+                        guard.player_was_alive = false;
+                        if guard.cfg.waypoints.auto_death
+                            && let Some(pos) = bpos.or(guard.last_alive_pos)
+                        {
+                            sync_waypoint_world(&*host, &mut guard);
+                            let wp = guard.waypoints.add_death(pos, unix_now_secs());
+                            save_waypoints_and_coords(&*host, &guard.waypoints, true);
+                            death_msg = Some(format!(
+                                "[Souvenir] Death waypoint saved at {}, {}, {} [{}]",
+                                wp.x,
+                                wp.y,
+                                wp.z,
+                                Waypoint::dim_short_tag(&wp.dimension)
+                            ));
+                        }
+                    }
+                } else {
+                    guard.player_was_alive = false;
+                    guard.last_alive_pos = None;
+                }
+
                 let current_xray = guard.cfg.xray;
                 let prev_applied = guard.applied_xray;
 
@@ -2329,10 +3095,14 @@ impl Hooks for Mod {
                 }
 
                 let alerts = guard.elytra_tracker.take_alerts();
-                (refresh, alerts, guard.cfg.elytra.chat_alerts)
+                (refresh, alerts, guard.cfg.elytra.chat_alerts, death_msg)
             } else {
-                (false, Vec::new(), false)
+                (false, Vec::new(), false, None)
             };
+
+        if let Some(msg) = death_wp_msg {
+            notify(host, chat_feedback, &msg);
+        }
 
         if needs_xray_refresh {
             host.refresh_render_visibility();

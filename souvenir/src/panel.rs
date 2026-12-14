@@ -36,8 +36,14 @@ use crate::render::{
 };
 use crate::scaffold::{SCAFFOLD_MAX_DELAY, SCAFFOLD_MIN_DELAY};
 use crate::timer::{TIMER_MAX_SPEED, TIMER_MIN_SPEED, TIMER_SPEED_STEP};
+use crate::waypoints::{
+    COORDS_BACKUP_FILE, MAX_LINE_WIDTH as WP_MAX_LINE_WIDTH,
+    MAX_MAX_DISTANCE as WP_MAX_DISTANCE, MAX_WAYPOINT_NAME_LEN,
+    MIN_LINE_WIDTH as WP_MIN_LINE_WIDTH, MIN_MAX_DISTANCE as WP_MIN_DISTANCE, PanelWaypointEntry,
+    WAYPOINTS_FILE,
+};
 
-pub const SUITE_VERSION: &str = "1.6.0";
+pub const SUITE_VERSION: &str = "1.7.0";
 
 // Palette (ARGB)
 const BACKDROP_DIM: u32 = 0x6400_0000;
@@ -84,6 +90,8 @@ const TOGGLE_ROW_H: f32 = 24.0;
 const SLIDER_ROW_H: f32 = 34.0;
 const COLOR_ROW_H: f32 = 66.0;
 const ACTION_ROW_H: f32 = 24.0;
+const TEXT_INPUT_ROW_H: f32 = 36.0;
+const WAYPOINT_ROW_H: f32 = 30.0;
 const INFO_ROW_H: f32 = 20.0;
 
 const COLOR_PRESETS: [u32; 8] = [
@@ -116,6 +124,9 @@ pub struct PanelContext<'a> {
     pub elytra_seed_status: &'static str,
     pub newchunks_counts: (usize, usize),
     pub block_esp_count: usize,
+    pub waypoints: &'a [PanelWaypointEntry],
+    pub waypoint_world_label: &'a str,
+    pub waypoint_total_count: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +166,7 @@ pub enum Tab {
     NoFog,
     Esp,
     BlockEsp,
+    Waypoints,
     Elytra,
     NewChunks,
     // Movement modules
@@ -173,7 +185,7 @@ enum SidebarItem {
     Tab(Tab),
 }
 
-const SIDEBAR_ITEMS: [SidebarItem; 17] = [
+const SIDEBAR_ITEMS: [SidebarItem; 18] = [
     SidebarItem::Tab(Tab::General),
     SidebarItem::Header(TabCategory::Render),
     SidebarItem::Tab(Tab::XRay),
@@ -181,6 +193,7 @@ const SIDEBAR_ITEMS: [SidebarItem; 17] = [
     SidebarItem::Tab(Tab::NoFog),
     SidebarItem::Tab(Tab::Esp),
     SidebarItem::Tab(Tab::BlockEsp),
+    SidebarItem::Tab(Tab::Waypoints),
     SidebarItem::Tab(Tab::Elytra),
     SidebarItem::Tab(Tab::NewChunks),
     SidebarItem::Header(TabCategory::Movement),
@@ -195,13 +208,14 @@ const SIDEBAR_ITEMS: [SidebarItem; 17] = [
 
 impl Tab {
     #[cfg(test)]
-    pub const ALL: [Tab; 14] = [
+    pub const ALL: [Tab; 15] = [
         Tab::General,
         Tab::XRay,
         Tab::Gamma,
         Tab::NoFog,
         Tab::Esp,
         Tab::BlockEsp,
+        Tab::Waypoints,
         Tab::Elytra,
         Tab::NewChunks,
         Tab::Timer,
@@ -220,6 +234,7 @@ impl Tab {
             | Tab::NoFog
             | Tab::Esp
             | Tab::BlockEsp
+            | Tab::Waypoints
             | Tab::Elytra
             | Tab::NewChunks => TabCategory::Render,
             Tab::Timer | Tab::Scaffold | Tab::BoatFly | Tab::Freecam => TabCategory::Movement,
@@ -235,6 +250,7 @@ impl Tab {
             Tab::NoFog => "NoFog",
             Tab::Esp => "Player ESP",
             Tab::BlockEsp => "Block ESP",
+            Tab::Waypoints => "Waypoints",
             Tab::Elytra => "Elytra Finder",
             Tab::NewChunks => "NewChunks",
             Tab::Timer => "Timer",
@@ -254,6 +270,7 @@ impl Tab {
             Tab::NoFog => Some(kb.nofog.badge()),
             Tab::Esp => Some(kb.esp.badge()),
             Tab::BlockEsp => Some(kb.block_esp.badge()),
+            Tab::Waypoints => Some(kb.waypoints.badge()),
             Tab::Elytra => Some(kb.elytra.badge()),
             Tab::NewChunks => Some(kb.newchunks.badge()),
             Tab::Timer => Some(kb.timer.badge()),
@@ -273,6 +290,7 @@ impl Tab {
             Tab::NoFog => "Independent fog removal by environment type",
             Tab::Esp => "Glowing player outlines, self view, optional boxes & tracers",
             Tab::BlockEsp => "3D highlights for spawners, chests, portals, sculk & rare blocks",
+            Tab::Waypoints => "3D beacons, floating labels, Nether sync & coordinate file backups",
             Tab::Elytra => "Long-range End Ship / Elytra / End City scanner, beacons & seed radar",
             Tab::NewChunks => "Highlight newly generated vs previously visited chunks",
             Tab::Timer => "Adjust client game tick speed multiplier (0.10x - 5.00x)",
@@ -292,6 +310,7 @@ impl Tab {
             Tab::NoFog => Some(cfg.nofog.enabled),
             Tab::Esp => Some(cfg.esp.enabled),
             Tab::BlockEsp => Some(cfg.block_esp.enabled),
+            Tab::Waypoints => Some(cfg.waypoints.enabled),
             Tab::Elytra => Some(cfg.elytra.enabled),
             Tab::NewChunks => Some(cfg.newchunks.enabled),
             Tab::Timer => Some(cfg.timer.enabled),
@@ -364,6 +383,24 @@ pub enum ControlId {
     BlockEspSpecialColor,
     BlockEspOreColor,
     BlockEspClearRescan,
+    // Render: Waypoints
+    WaypointsEnabled,
+    WaypointNameInput,
+    WaypointAddHere,
+    WaypointBackupNow,
+    WaypointRestoreBackup,
+    WaypointsLabels,
+    WaypointsCoords,
+    WaypointsBeacon,
+    WaypointsBox,
+    WaypointsTracers,
+    WaypointsThroughWalls,
+    WaypointsCurrentWorldOnly,
+    WaypointsNetherSync,
+    WaypointsAutoDeath,
+    WaypointsMaxDistance,
+    WaypointsLineWidth,
+    WaypointsDefaultColor,
     // Render: Elytra Dungeon Finder
     ElytraEnabled,
     ElytraEndOnly,
@@ -468,6 +505,22 @@ enum RowKind {
         label: &'static str,
         button_text: &'static str,
     },
+    TextInput {
+        id: ControlId,
+        label: &'static str,
+        value: String,
+        placeholder: &'static str,
+        focused: bool,
+    },
+    WaypointItem {
+        id: u64,
+        name: String,
+        dim_tag: &'static str,
+        coords: String,
+        dist: String,
+        color: u32,
+        visible: bool,
+    },
     Info {
         label: &'static str,
         value: String,
@@ -481,6 +534,7 @@ enum SliderFormat {
     Seconds,
     Durability,
     Blocks,
+    MaxDistance,
     LineWidth,
     Percent,
     Speed,
@@ -495,6 +549,14 @@ impl SliderFormat {
             SliderFormat::Seconds => format!("{} s", value.round() as i32),
             SliderFormat::Durability => format!("{} left", value.round() as i32),
             SliderFormat::Blocks => format!("{} blk", value.round() as i32),
+            SliderFormat::MaxDistance => {
+                let d = value.round() as i32;
+                if d <= 0 {
+                    "Unlimited".to_owned()
+                } else {
+                    format!("{d} blk")
+                }
+            }
             SliderFormat::LineWidth => format!("{value:.1} px"),
             SliderFormat::Percent => format!("{}%", (value * 100.0).round() as i32),
             SliderFormat::Speed => format!("{value:.2} b/t"),
@@ -510,6 +572,8 @@ impl RowKind {
             RowKind::Slider { .. } => SLIDER_ROW_H,
             RowKind::Color { .. } => COLOR_ROW_H,
             RowKind::Action { .. } => ACTION_ROW_H,
+            RowKind::TextInput { .. } => TEXT_INPUT_ROW_H,
+            RowKind::WaypointItem { .. } => WAYPOINT_ROW_H,
             RowKind::Info { .. } => INFO_ROW_H,
         }
     }
@@ -526,6 +590,11 @@ pub struct PanelAction {
     pub clear_elytra_cache: bool,
     pub clear_newchunks_cache: bool,
     pub clear_block_esp_cache: bool,
+    pub add_waypoint_here: bool,
+    pub backup_waypoints_now: bool,
+    pub restore_waypoints_backup: bool,
+    pub toggle_waypoint_id: Option<u64>,
+    pub delete_waypoint_id: Option<u64>,
     pub consumed: bool,
 }
 
@@ -536,6 +605,8 @@ pub struct PanelState {
     pub sidebar_scroll: f32,
     pub last_screen_size: [f32; 2],
     drag: Option<DragTarget>,
+    focused_input: Option<ControlId>,
+    waypoint_name_draft: String,
     status_text: Option<&'static str>,
     status_ticks: u16,
 }
@@ -548,6 +619,8 @@ impl Default for PanelState {
             sidebar_scroll: 0.0,
             last_screen_size: [640.0, 360.0],
             drag: None,
+            focused_input: None,
+            waypoint_name_draft: String::new(),
             status_text: None,
             status_ticks: 0,
         }
@@ -649,10 +722,55 @@ impl PanelRects {
 impl PanelState {
     pub fn on_open(&mut self) {
         self.drag = None;
+        self.focused_input = None;
     }
 
     pub fn on_close(&mut self) {
         self.drag = None;
+        self.focused_input = None;
+    }
+
+    pub fn is_text_focused(&self) -> bool {
+        self.focused_input.is_some()
+    }
+
+    pub fn take_waypoint_name_draft(&mut self) -> String {
+        std::mem::take(&mut self.waypoint_name_draft)
+    }
+
+    pub fn char_typed(&mut self, c: char) -> bool {
+        if self.focused_input != Some(ControlId::WaypointNameInput) {
+            return false;
+        }
+        if c.is_control() {
+            return true;
+        }
+        if self.waypoint_name_draft.chars().count() < MAX_WAYPOINT_NAME_LEN {
+            self.waypoint_name_draft.push(c);
+        }
+        true
+    }
+
+    pub fn key_pressed(&mut self, key: &str) -> PanelAction {
+        let mut action = PanelAction::default();
+        if self.focused_input != Some(ControlId::WaypointNameInput) {
+            return action;
+        }
+        action.consumed = true;
+        match key {
+            "key.keyboard.backspace" => {
+                self.waypoint_name_draft.pop();
+            }
+            "key.keyboard.enter" | "key.keyboard.keypad.enter" => {
+                action.add_waypoint_here = true;
+                self.focused_input = None;
+            }
+            "key.keyboard.escape" => {
+                self.focused_input = None;
+            }
+            _ => {}
+        }
+        action
     }
 
     pub fn set_status(&mut self, text: &'static str) {
@@ -826,7 +944,13 @@ impl PanelState {
         // Scrollable rows viewport
         let view_y = cy + 29.0;
         let view_h = (rects.content[1] + rects.content[3] - view_y - 6.0).max(20.0);
-        let rows = build_rows(self.tab, cfg, ctx);
+        let rows = build_rows(
+            self.tab,
+            cfg,
+            ctx,
+            &self.waypoint_name_draft,
+            self.focused_input,
+        );
         let total_h = rows_total_height(&rows);
         let max_scroll = (total_h - view_h).max(0.0);
         self.scroll = self.scroll.clamp(0.0, max_scroll);
@@ -902,20 +1026,24 @@ impl PanelState {
 
         // Header buttons
         if hit(mouse, rects.btn_close) {
+            self.focused_input = None;
             action.close_panel = true;
             return action;
         }
         if hit(mouse, rects.btn_save) {
+            self.focused_input = None;
             action.save_now = true;
             self.set_status("Saved!");
             return action;
         }
         if hit(mouse, rects.btn_reload) {
+            self.focused_input = None;
             action.reload_now = true;
             self.set_status("Reloaded!");
             return action;
         }
         if hit(mouse, rects.btn_reset) {
+            self.focused_input = None;
             action.reset_defaults = true;
             self.set_status("Reset to defaults");
             return action;
@@ -923,6 +1051,7 @@ impl PanelState {
 
         // Sidebar tabs
         if hit(mouse, rects.sidebar) {
+            self.focused_input = None;
             for (item, tr) in rects.sidebar_item_rects(self.sidebar_scroll) {
                 if let SidebarItem::Tab(tab) = item
                     && hit(mouse, tr)
@@ -946,10 +1075,18 @@ impl PanelState {
         let view_h = (rects.content[1] + rects.content[3] - view_y - 6.0).max(20.0);
         let viewport = [rects.content[0], view_y, rects.content[2], view_h];
         if !hit(mouse, viewport) {
+            self.focused_input = None;
             return action;
         }
 
-        let rows = build_rows(self.tab, cfg, ctx);
+        let rows = build_rows(
+            self.tab,
+            cfg,
+            ctx,
+            &self.waypoint_name_draft,
+            self.focused_input,
+        );
+        self.focused_input = None;
         let mut row_y = view_y - self.scroll;
         for row in rows {
             let rh = row.height();
@@ -1001,6 +1138,23 @@ impl PanelState {
                         } else if id == ControlId::BlockEspClearRescan {
                             action.clear_block_esp_cache = true;
                             self.set_status("Rescanning blocks...");
+                        } else if id == ControlId::WaypointAddHere {
+                            action.add_waypoint_here = true;
+                        } else if id == ControlId::WaypointBackupNow {
+                            action.backup_waypoints_now = true;
+                        } else if id == ControlId::WaypointRestoreBackup {
+                            action.restore_waypoints_backup = true;
+                        }
+                    }
+                    RowKind::TextInput { id, .. } => {
+                        self.focused_input = Some(id);
+                    }
+                    RowKind::WaypointItem { id, .. } => {
+                        let (vis_btn, del_btn) = waypoint_item_buttons(rr);
+                        if hit(mouse, del_btn) {
+                            action.delete_waypoint_id = Some(id);
+                        } else if hit(mouse, vis_btn) {
+                            action.toggle_waypoint_id = Some(id);
                         }
                     }
                     RowKind::Info { .. } => {}
@@ -1032,7 +1186,13 @@ impl PanelState {
         let cw = (rects.content[2] - CONTENT_PAD * 2.0 - 6.0).max(80.0);
         let view_y = cy + 29.0;
 
-        let rows = build_rows(self.tab, cfg, ctx);
+        let rows = build_rows(
+            self.tab,
+            cfg,
+            ctx,
+            &self.waypoint_name_draft,
+            self.focused_input,
+        );
         let mut row_y = view_y - self.scroll;
         for row in rows {
             let rh = row.height();
@@ -1084,7 +1244,13 @@ impl PanelState {
         } else {
             let view_y = rects.content[1] + 8.0 + 29.0;
             let view_h = (rects.content[1] + rects.content[3] - view_y - 6.0).max(20.0);
-            let total_h = rows_total_height(&build_rows(self.tab, cfg, ctx));
+            let total_h = rows_total_height(&build_rows(
+                self.tab,
+                cfg,
+                ctx,
+                &self.waypoint_name_draft,
+                self.focused_input,
+            ));
             let max_scroll = (total_h - view_h).max(0.0);
             self.scroll = (self.scroll - (scroll_y as f32) * 18.0).clamp(0.0, max_scroll);
         }
@@ -1095,7 +1261,13 @@ impl PanelState {
     }
 }
 
-fn build_rows(tab: Tab, cfg: &SuiteConfig, ctx: PanelContext<'_>) -> Vec<RowKind> {
+fn build_rows(
+    tab: Tab,
+    cfg: &SuiteConfig,
+    ctx: PanelContext<'_>,
+    wp_draft: &str,
+    focused_input: Option<ControlId>,
+) -> Vec<RowKind> {
     let kb = ctx.keybinds;
     match tab {
         Tab::General => vec![
@@ -1111,15 +1283,20 @@ fn build_rows(tab: Tab, cfg: &SuiteConfig, ctx: PanelContext<'_>) -> Vec<RowKind
             RowKind::Info {
                 label: "Render Hotkeys",
                 value: format!(
-                    "{} / {} / {} / {} / {} / {} / {}",
+                    "{} / {} / {} / {} / {} / {} / {} / {}",
                     kb.xray.badge(),
                     kb.gamma.badge(),
                     kb.nofog.badge(),
                     kb.esp.badge(),
                     kb.block_esp.badge(),
+                    kb.waypoints.badge(),
                     kb.elytra.badge(),
                     kb.newchunks.badge(),
                 ),
+            },
+            RowKind::Info {
+                label: "Quick Add Waypoint",
+                value: kb.waypoint_add.full_name(),
             },
             RowKind::Info {
                 label: "Movement Hotkeys",
@@ -1441,6 +1618,155 @@ fn build_rows(tab: Tab, cfg: &SuiteConfig, ctx: PanelContext<'_>) -> Vec<RowKind
                 value: format!("{} active", ctx.block_esp_count),
             },
         ],
+        Tab::Waypoints => {
+            let mut rows = vec![
+                RowKind::Toggle {
+                    id: ControlId::WaypointsEnabled,
+                    label: format!("Enable Waypoints [{}]", kb.waypoints.badge()),
+                    value: cfg.waypoints.enabled,
+                },
+                RowKind::TextInput {
+                    id: ControlId::WaypointNameInput,
+                    label: "New Waypoint Name (Enter to add)",
+                    value: wp_draft.to_owned(),
+                    placeholder: "Click to type name (or auto-number)...",
+                    focused: focused_input == Some(ControlId::WaypointNameInput),
+                },
+                RowKind::Action {
+                    id: ControlId::WaypointAddHere,
+                    label: "Save Current Coordinates",
+                    button_text: "Add Here",
+                },
+                RowKind::Action {
+                    id: ControlId::WaypointBackupNow,
+                    label: "Snapshot Coords Backup",
+                    button_text: "Backup Now",
+                },
+                RowKind::Action {
+                    id: ControlId::WaypointRestoreBackup,
+                    label: "Recover From Backup File",
+                    button_text: "Restore",
+                },
+                RowKind::Info {
+                    label: "Active World",
+                    value: ctx.waypoint_world_label.to_owned(),
+                },
+                RowKind::Info {
+                    label: "Saved Waypoints",
+                    value: format!(
+                        "{} shown / {} total",
+                        ctx.waypoints.len(),
+                        ctx.waypoint_total_count
+                    ),
+                },
+            ];
+
+            if ctx.waypoints.is_empty() {
+                rows.push(RowKind::Info {
+                    label: "List",
+                    value: format!(
+                        "Empty - press [{}] or type .wp add <name>",
+                        kb.waypoint_add.badge()
+                    ),
+                });
+            } else {
+                for wp in ctx.waypoints {
+                    rows.push(RowKind::WaypointItem {
+                        id: wp.id,
+                        name: wp.name.clone(),
+                        dim_tag: wp.dim_tag,
+                        coords: wp.coords.clone(),
+                        dist: wp.dist.clone(),
+                        color: wp.color,
+                        visible: wp.visible,
+                    });
+                }
+            }
+
+            rows.extend([
+                RowKind::Toggle {
+                    id: ControlId::WaypointsLabels,
+                    label: "3D Floating Name Labels".to_owned(),
+                    value: cfg.waypoints.show_labels,
+                },
+                RowKind::Toggle {
+                    id: ControlId::WaypointsCoords,
+                    label: "Show X/Y/Z Coords in Labels".to_owned(),
+                    value: cfg.waypoints.show_coords,
+                },
+                RowKind::Toggle {
+                    id: ControlId::WaypointsBeacon,
+                    label: "Vertical Beacon Beams".to_owned(),
+                    value: cfg.waypoints.show_beacon,
+                },
+                RowKind::Toggle {
+                    id: ControlId::WaypointsBox,
+                    label: "3D Block Marker Boxes".to_owned(),
+                    value: cfg.waypoints.show_box,
+                },
+                RowKind::Toggle {
+                    id: ControlId::WaypointsTracers,
+                    label: "Crosshair Tracer Lines".to_owned(),
+                    value: cfg.waypoints.show_tracers,
+                },
+                RowKind::Toggle {
+                    id: ControlId::WaypointsThroughWalls,
+                    label: "See Through Walls".to_owned(),
+                    value: cfg.waypoints.through_walls,
+                },
+                RowKind::Toggle {
+                    id: ControlId::WaypointsCurrentWorldOnly,
+                    label: "Current World / Server Only".to_owned(),
+                    value: cfg.waypoints.current_world_only,
+                },
+                RowKind::Toggle {
+                    id: ControlId::WaypointsNetherSync,
+                    label: "Nether / Overworld Sync (x8)".to_owned(),
+                    value: cfg.waypoints.nether_sync,
+                },
+                RowKind::Toggle {
+                    id: ControlId::WaypointsAutoDeath,
+                    label: "Auto Death Waypoint".to_owned(),
+                    value: cfg.waypoints.auto_death,
+                },
+                RowKind::Slider {
+                    id: ControlId::WaypointsMaxDistance,
+                    label: "Max Render Distance",
+                    min: WP_MIN_DISTANCE,
+                    max: WP_MAX_DISTANCE,
+                    step: 250.0,
+                    value: cfg.waypoints.max_distance,
+                    format: SliderFormat::MaxDistance,
+                },
+                RowKind::Slider {
+                    id: ControlId::WaypointsLineWidth,
+                    label: "Line Width",
+                    min: f64::from(WP_MIN_LINE_WIDTH),
+                    max: f64::from(WP_MAX_LINE_WIDTH),
+                    step: 0.5,
+                    value: f64::from(cfg.waypoints.line_width),
+                    format: SliderFormat::LineWidth,
+                },
+                RowKind::Color {
+                    id: ControlId::WaypointsDefaultColor,
+                    label: "New Waypoint Color",
+                    rgb: cfg.waypoints.default_color,
+                },
+                RowKind::Info {
+                    label: "Waypoints DB",
+                    value: format!("config/{WAYPOINTS_FILE}"),
+                },
+                RowKind::Info {
+                    label: "Coords Backup",
+                    value: format!("config/{COORDS_BACKUP_FILE}"),
+                },
+                RowKind::Info {
+                    label: "Chat Commands",
+                    value: ".wp add|del|list|backup|restore".to_owned(),
+                },
+            ]);
+            rows
+        }
         Tab::Elytra => vec![
             RowKind::Toggle {
                 id: ControlId::ElytraEnabled,
@@ -1997,6 +2323,72 @@ fn draw_row(
             ];
             draw_button(canvas, br, button_text, hovered, ACCENT_SOFT);
         }
+        RowKind::TextInput {
+            label,
+            value,
+            placeholder,
+            focused,
+            ..
+        } => {
+            canvas.text(label, [rect[0] + 8.0, rect[1] + 4.0], TEXT_MUTED, false);
+            let box_r = [rect[0] + 8.0, rect[1] + 15.0, (rect[2] - 16.0).max(40.0), 16.0];
+            let border = if *focused { ACCENT } else { PANEL_BORDER };
+            canvas.fill(
+                [box_r[0] - 1.0, box_r[1] - 1.0, box_r[2] + 2.0, box_r[3] + 2.0],
+                border,
+            );
+            canvas.fill(box_r, SIDEBAR_BG);
+            let text_y = box_r[1] + 4.0;
+            if value.is_empty() && !*focused {
+                canvas.text(placeholder, [box_r[0] + 5.0, text_y], TEXT_DIM, false);
+            } else {
+                let display = if *focused {
+                    format!("{value}_")
+                } else {
+                    value.clone()
+                };
+                canvas.text(&display, [box_r[0] + 5.0, text_y], TEXT_PRIMARY, false);
+            }
+        }
+        RowKind::WaypointItem {
+            name,
+            dim_tag,
+            coords,
+            dist,
+            color,
+            visible,
+            ..
+        } => {
+            let stripe = 0xFF00_0000 | (*color & 0x00FF_FFFF);
+            canvas.fill([rect[0], rect[1], 3.0, rect[3]], stripe);
+
+            let (vis_btn, del_btn) = waypoint_item_buttons(rect);
+            let name_col = if *visible { TEXT_PRIMARY } else { TEXT_DIM };
+            let title = format!("{name} [{dim_tag}]");
+            canvas.text(&title, [rect[0] + 8.0, rect[1] + 4.0], name_col, false);
+
+            let sub = format!("{coords}  ({dist})");
+            canvas.text(&sub, [rect[0] + 8.0, rect[1] + 16.0], TEXT_MUTED, false);
+
+            let vis_label = if *visible { "ON" } else { "OFF" };
+            let vis_bg = if *visible { STATUS_ON } else { TRACK_BG };
+            canvas.fill(
+                vis_btn,
+                if hit(mouse, vis_btn) { ACCENT } else { vis_bg },
+            );
+            let vtw = canvas.text_width(vis_label);
+            canvas.text(
+                vis_label,
+                [
+                    vis_btn[0] + ((vis_btn[2] - vtw) * 0.5).floor(),
+                    vis_btn[1] + ((vis_btn[3] - 8.0) * 0.5).floor(),
+                ],
+                TEXT_PRIMARY,
+                false,
+            );
+
+            draw_button(canvas, del_btn, "X", hit(mouse, del_btn), CLOSE_HOVER);
+        }
         RowKind::Info { label, value } => {
             let ty = rect[1] + ((rect[3] - 8.0) * 0.5).floor();
             canvas.text(label, [rect[0] + 8.0, ty], TEXT_MUTED, false);
@@ -2004,6 +2396,16 @@ fn draw_row(
             canvas.text(value, [rect[0] + rect[2] - vw - 8.0, ty], ACCENT, false);
         }
     }
+}
+
+fn waypoint_item_buttons(row: [f32; 4]) -> ([f32; 4], [f32; 4]) {
+    let bh = 16.0;
+    let by = row[1] + ((row[3] - bh) * 0.5).floor();
+    let del_w = 18.0;
+    let vis_w = 28.0;
+    let del_x = row[0] + row[2] - del_w - 6.0;
+    let vis_x = del_x - vis_w - 4.0;
+    ([vis_x, by, vis_w, bh], [del_x, by, del_w, bh])
 }
 
 fn slider_track_rect(row: [f32; 4]) -> [f32; 4] {
@@ -2095,6 +2497,22 @@ fn toggle_control(cfg: &mut SuiteConfig, id: ControlId) -> bool {
         ControlId::BlockEspThroughWalls => {
             cfg.block_esp.through_walls = !cfg.block_esp.through_walls;
         }
+        ControlId::WaypointsEnabled => cfg.waypoints.enabled = !cfg.waypoints.enabled,
+        ControlId::WaypointsLabels => cfg.waypoints.show_labels = !cfg.waypoints.show_labels,
+        ControlId::WaypointsCoords => cfg.waypoints.show_coords = !cfg.waypoints.show_coords,
+        ControlId::WaypointsBeacon => cfg.waypoints.show_beacon = !cfg.waypoints.show_beacon,
+        ControlId::WaypointsBox => cfg.waypoints.show_box = !cfg.waypoints.show_box,
+        ControlId::WaypointsTracers => cfg.waypoints.show_tracers = !cfg.waypoints.show_tracers,
+        ControlId::WaypointsThroughWalls => {
+            cfg.waypoints.through_walls = !cfg.waypoints.through_walls;
+        }
+        ControlId::WaypointsCurrentWorldOnly => {
+            cfg.waypoints.current_world_only = !cfg.waypoints.current_world_only;
+        }
+        ControlId::WaypointsNetherSync => {
+            cfg.waypoints.nether_sync = !cfg.waypoints.nether_sync;
+        }
+        ControlId::WaypointsAutoDeath => cfg.waypoints.auto_death = !cfg.waypoints.auto_death,
         ControlId::ElytraEnabled => cfg.elytra.enabled = !cfg.elytra.enabled,
         ControlId::ElytraEndOnly => cfg.elytra.end_only = !cfg.elytra.end_only,
         ControlId::ElytraShowElytra => cfg.elytra.show_elytra = !cfg.elytra.show_elytra,
@@ -2288,6 +2706,31 @@ fn apply_slider_at_x(cfg: &mut SuiteConfig, id: ControlId, mouse_x: f32, track: 
                 return true;
             }
         }
+        ControlId::WaypointsMaxDistance => {
+            let v = snap_step(
+                WP_MIN_DISTANCE + ratio * (WP_MAX_DISTANCE - WP_MIN_DISTANCE),
+                WP_MIN_DISTANCE,
+                WP_MAX_DISTANCE,
+                250.0,
+            );
+            if (cfg.waypoints.max_distance - v).abs() > 1e-4 {
+                cfg.waypoints.max_distance = v;
+                return true;
+            }
+        }
+        ControlId::WaypointsLineWidth => {
+            let v = snap_step(
+                f64::from(WP_MIN_LINE_WIDTH)
+                    + ratio * f64::from(WP_MAX_LINE_WIDTH - WP_MIN_LINE_WIDTH),
+                f64::from(WP_MIN_LINE_WIDTH),
+                f64::from(WP_MAX_LINE_WIDTH),
+                0.5,
+            ) as f32;
+            if (cfg.waypoints.line_width - v).abs() > 1e-4 {
+                cfg.waypoints.line_width = v;
+                return true;
+            }
+        }
         ControlId::ElytraRange => {
             let v = snap_step(
                 ELYTRA_MIN_RANGE + ratio * (ELYTRA_MAX_RANGE - ELYTRA_MIN_RANGE),
@@ -2463,6 +2906,10 @@ fn set_color(cfg: &mut SuiteConfig, id: ControlId, rgb: u32) -> bool {
             cfg.block_esp.ore_color = rgb;
             true
         }
+        ControlId::WaypointsDefaultColor if cfg.waypoints.default_color != rgb => {
+            cfg.waypoints.default_color = rgb;
+            true
+        }
         ControlId::ElytraColor if cfg.elytra.elytra_color != rgb => {
             cfg.elytra.elytra_color = rgb;
             true
@@ -2504,6 +2951,7 @@ fn apply_color_channel_at_x(
         ControlId::BlockEspSculkColor => cfg.block_esp.sculk_color,
         ControlId::BlockEspSpecialColor => cfg.block_esp.special_color,
         ControlId::BlockEspOreColor => cfg.block_esp.ore_color,
+        ControlId::WaypointsDefaultColor => cfg.waypoints.default_color,
         ControlId::ElytraColor => cfg.elytra.elytra_color,
         ControlId::ElytraShipColor => cfg.elytra.ship_color,
         ControlId::ElytraCityColor => cfg.elytra.city_color,
@@ -2567,13 +3015,16 @@ mod tests {
         }
     }
 
-    fn test_ctx<'a>(kb: &'a SuiteKeybinds) -> PanelContext<'a> {
+    fn test_ctx<'a>(kb: &'a SuiteKeybinds, waypoints: &'a [PanelWaypointEntry]) -> PanelContext<'a> {
         PanelContext {
             freecam_active: false,
             keybinds: kb,
             elytra_seed_status: "Auto (Singleplayer)",
             newchunks_counts: (7, 12),
             block_esp_count: 14,
+            waypoints,
+            waypoint_world_label: "local/Test (Overworld)",
+            waypoint_total_count: waypoints.len(),
         }
     }
 
@@ -2581,7 +3032,16 @@ mod tests {
     fn renders_all_tabs_with_balanced_clips_categories_and_no_gamma_in_xray() {
         let cfg = SuiteConfig::default();
         let kb = SuiteKeybinds::default();
-        let ctx = test_ctx(&kb);
+        let wps = vec![PanelWaypointEntry {
+            id: 1,
+            name: "Base".to_owned(),
+            dim_tag: "OW",
+            coords: "10, 64, -20".to_owned(),
+            dist: "42m".to_owned(),
+            color: 0x0022_C55E,
+            visible: true,
+        }];
+        let ctx = test_ctx(&kb, &wps);
         let mut panel = PanelState::default();
         for &tab in &Tab::ALL {
             panel.tab = tab;
@@ -2593,7 +3053,7 @@ mod tests {
             assert!(canvas.texts.iter().any(|t| t == "RENDER"));
             assert!(canvas.texts.iter().any(|t| t == "MOVEMENT"));
             if tab == Tab::XRay {
-                for row in build_rows(Tab::XRay, &cfg, ctx) {
+                for row in build_rows(Tab::XRay, &cfg, ctx, "", None) {
                     if let RowKind::Toggle { label, .. } = row {
                         let low = label.to_ascii_lowercase();
                         assert!(
@@ -2613,7 +3073,7 @@ mod tests {
         kb.set(KEY_MENU, "key.keyboard.f8".to_owned(), 0);
         kb.set(KEY_BOATFLY, "key.keyboard.z".to_owned(), 0);
         kb.set(KEY_NEWCHUNKS, "key.keyboard.m".to_owned(), 0);
-        let ctx = test_ctx(&kb);
+        let ctx = test_ctx(&kb, &[]);
 
         let mut panel = PanelState {
             tab: Tab::BoatFly,
@@ -2632,7 +3092,7 @@ mod tests {
     fn clicking_tabs_toggles_sliders_and_outside_backdrop_works() {
         let mut cfg = SuiteConfig::default();
         let kb = SuiteKeybinds::default();
-        let ctx = test_ctx(&kb);
+        let ctx = test_ctx(&kb, &[]);
         let mut panel = PanelState::default();
         panel.last_screen_size = [640.0, 360.0];
         let rects = PanelRects::compute(panel.last_screen_size);
@@ -2735,5 +3195,33 @@ mod tests {
         // Clicking outside closes the panel
         let act = panel.mouse_pressed([2.0, 2.0], 0, &mut cfg, ctx);
         assert!(act.close_panel);
+    }
+
+    #[test]
+    fn waypoints_tab_text_input_and_enter_triggers_add() {
+        let mut cfg = SuiteConfig::default();
+        let kb = SuiteKeybinds::default();
+        let ctx = test_ctx(&kb, &[]);
+        let mut panel = PanelState {
+            tab: Tab::Waypoints,
+            last_screen_size: [640.0, 360.0],
+            ..PanelState::default()
+        };
+        let rects = PanelRects::compute(panel.last_screen_size);
+        let cx = rects.content[0] + CONTENT_PAD + 20.0;
+        let view_y = rects.content[1] + 8.0 + 29.0;
+        // Row 2 is the TextInput (after Toggle row 1).
+        let input_y = view_y + TOGGLE_ROW_H + ROW_GAP + 18.0;
+        let act = panel.mouse_pressed([cx, input_y], 0, &mut cfg, ctx);
+        assert!(act.consumed);
+        assert!(panel.is_text_focused());
+        assert!(panel.char_typed('H'));
+        assert!(panel.char_typed('o'));
+        assert!(panel.char_typed('m'));
+        assert!(panel.char_typed('e'));
+        let enter_act = panel.key_pressed("key.keyboard.enter");
+        assert!(enter_act.add_waypoint_here);
+        assert!(!panel.is_text_focused());
+        assert_eq!(panel.take_waypoint_name_draft(), "Home");
     }
 }

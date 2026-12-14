@@ -5,6 +5,23 @@ fn fullbright(game: &mut Game<'_>) {
         .max((settings.cloud_range.max(2) as f32) * 16.0);
     mod_souvenir::set_camera_far(camera_far);
 
+    // Keep Souvenir's active dimension synced (zero-lock except when changing dimensions).
+    {
+        thread_local! {
+            static LAST_DIM: std::cell::RefCell<String> =
+                const { std::cell::RefCell::new(String::new()) };
+        }
+        let dim_id = game.__horizon_mixins_souvenir_dim().id();
+        LAST_DIM.with(|cell| {
+            let mut last = cell.borrow_mut();
+            if last.as_str() != dim_id {
+                last.clear();
+                last.push_str(dim_id);
+                mod_souvenir::set_current_dimension(dim_id);
+            }
+        });
+    }
+
     let renderer_gamma = game
         .__horizon_mixins_souvenir_renderer()
         .as_ref()

@@ -10,6 +10,7 @@ use crate::newchunks::NewChunksSettings;
 use crate::render::{EspSettings, GammaSettings, NoFogSettings};
 use crate::scaffold::ScaffoldSettings;
 use crate::timer::TimerSettings;
+use crate::waypoints::WaypointSettings;
 use crate::xray;
 
 /// Relative path inside the game's `config/` directory (`<game_folder>/config/souvenir.toml`).
@@ -28,6 +29,7 @@ pub struct SuiteConfig {
     pub nofog: NoFogSettings,
     pub esp: EspSettings,
     pub block_esp: BlockEspSettings,
+    pub waypoints: WaypointSettings,
     pub elytra: ElytraSettings,
     pub newchunks: NewChunksSettings,
     pub boatfly: BoatFlySettings,
@@ -47,6 +49,7 @@ impl Default for SuiteConfig {
             nofog: NoFogSettings::default(),
             esp: EspSettings::default(),
             block_esp: BlockEspSettings::default(),
+            waypoints: WaypointSettings::default(),
             elytra: ElytraSettings::default(),
             newchunks: NewChunksSettings::default(),
             boatfly: BoatFlySettings::default(),
@@ -181,6 +184,33 @@ impl SuiteConfig {
         out.push_str(&format!(
             "ore_color = \"#{:06X}\"\n\n",
             self.block_esp.ore_color & 0x00FF_FFFF
+        ));
+
+        out.push_str("[waypoints]\n");
+        out.push_str(&format!("enabled = {}\n", self.waypoints.enabled));
+        out.push_str(&format!("labels = {}\n", self.waypoints.show_labels));
+        out.push_str(&format!("coords = {}\n", self.waypoints.show_coords));
+        out.push_str(&format!("beacon = {}\n", self.waypoints.show_beacon));
+        out.push_str(&format!("box = {}\n", self.waypoints.show_box));
+        out.push_str(&format!("tracers = {}\n", self.waypoints.show_tracers));
+        out.push_str(&format!(
+            "through_walls = {}\n",
+            self.waypoints.through_walls
+        ));
+        out.push_str(&format!(
+            "current_world_only = {}\n",
+            self.waypoints.current_world_only
+        ));
+        out.push_str(&format!("nether_sync = {}\n", self.waypoints.nether_sync));
+        out.push_str(&format!("auto_death = {}\n", self.waypoints.auto_death));
+        out.push_str(&format!(
+            "max_distance = {:.1}\n",
+            self.waypoints.max_distance
+        ));
+        out.push_str(&format!("line_width = {:.2}\n", self.waypoints.line_width));
+        out.push_str(&format!(
+            "default_color = \"#{:06X}\"\n\n",
+            self.waypoints.default_color & 0x00FF_FFFF
         ));
 
         out.push_str("[elytra_finder]\n");
@@ -879,6 +909,73 @@ impl SuiteConfig {
                         cfg.scaffold.place_delay = ScaffoldSettings::clamp_delay(v);
                     }
                 }
+                ("waypoints", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.waypoints.enabled = b;
+                    }
+                }
+                ("waypoints", "labels") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.waypoints.show_labels = b;
+                    }
+                }
+                ("waypoints", "coords") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.waypoints.show_coords = b;
+                    }
+                }
+                ("waypoints", "beacon") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.waypoints.show_beacon = b;
+                    }
+                }
+                ("waypoints", "box") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.waypoints.show_box = b;
+                    }
+                }
+                ("waypoints", "tracers") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.waypoints.show_tracers = b;
+                    }
+                }
+                ("waypoints", "through_walls") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.waypoints.through_walls = b;
+                    }
+                }
+                ("waypoints", "current_world_only") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.waypoints.current_world_only = b;
+                    }
+                }
+                ("waypoints", "nether_sync") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.waypoints.nether_sync = b;
+                    }
+                }
+                ("waypoints", "auto_death") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.waypoints.auto_death = b;
+                    }
+                }
+                ("waypoints", "max_distance") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.waypoints.max_distance = v;
+                        cfg.waypoints = cfg.waypoints.clamped();
+                    }
+                }
+                ("waypoints", "line_width") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.waypoints.line_width = v as f32;
+                        cfg.waypoints = cfg.waypoints.clamped();
+                    }
+                }
+                ("waypoints", "default_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.waypoints.default_color = c;
+                    }
+                }
                 _ => {}
             }
         }
@@ -987,6 +1084,19 @@ mod tests {
         cfg.block_esp.fill_alpha = 0.35;
         cfg.block_esp.spawner_color = 0x0011_2233;
         cfg.block_esp.portal_color = 0x0044_5566;
+        cfg.waypoints.enabled = false;
+        cfg.waypoints.show_labels = false;
+        cfg.waypoints.show_coords = false;
+        cfg.waypoints.show_beacon = false;
+        cfg.waypoints.show_box = false;
+        cfg.waypoints.show_tracers = true;
+        cfg.waypoints.through_walls = false;
+        cfg.waypoints.current_world_only = false;
+        cfg.waypoints.nether_sync = false;
+        cfg.waypoints.auto_death = false;
+        cfg.waypoints.max_distance = 2500.0;
+        cfg.waypoints.line_width = 3.5;
+        cfg.waypoints.default_color = 0x00FA_CC15;
         cfg.elytra.enabled = true;
         cfg.elytra.end_only = false;
         cfg.elytra.show_cities = false;

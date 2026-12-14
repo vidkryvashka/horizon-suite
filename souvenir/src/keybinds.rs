@@ -18,6 +18,8 @@ pub const KEY_BOATFLY: &str = "boatfly_toggle";
 pub const KEY_TIMER: &str = "timer_toggle";
 pub const KEY_SCAFFOLD: &str = "scaffold_toggle";
 pub const KEY_BLOCK_ESP: &str = "block_esp_toggle";
+pub const KEY_WAYPOINTS: &str = "waypoints_toggle";
+pub const KEY_WAYPOINT_ADD: &str = "waypoint_add";
 
 pub const DEFAULT_KEY_MENU: &str = "key.keyboard.right.shift";
 pub const DEFAULT_KEY_FREECAM: &str = "key.keyboard.u";
@@ -33,9 +35,11 @@ pub const DEFAULT_KEY_BOATFLY: &str = "key.keyboard.v";
 pub const DEFAULT_KEY_TIMER: &str = "key.keyboard.z";
 pub const DEFAULT_KEY_SCAFFOLD: &str = "key.keyboard.o";
 pub const DEFAULT_KEY_BLOCK_ESP: &str = "key.keyboard.r";
+pub const DEFAULT_KEY_WAYPOINTS: &str = "key.keyboard.m";
+pub const DEFAULT_KEY_WAYPOINT_ADD: &str = "key.keyboard.p";
 
 /// All suite key mappings as `(mapping_id, default_key_code)` pairs.
-pub const ALL_DEFAULTS: [(&str, &str); 14] = [
+pub const ALL_DEFAULTS: [(&str, &str); 16] = [
     (KEY_MENU, DEFAULT_KEY_MENU),
     (KEY_FREECAM, DEFAULT_KEY_FREECAM),
     (KEY_AUTOFISH, DEFAULT_KEY_AUTOFISH),
@@ -50,6 +54,8 @@ pub const ALL_DEFAULTS: [(&str, &str); 14] = [
     (KEY_TIMER, DEFAULT_KEY_TIMER),
     (KEY_SCAFFOLD, DEFAULT_KEY_SCAFFOLD),
     (KEY_BLOCK_ESP, DEFAULT_KEY_BLOCK_ESP),
+    (KEY_WAYPOINTS, DEFAULT_KEY_WAYPOINTS),
+    (KEY_WAYPOINT_ADD, DEFAULT_KEY_WAYPOINT_ADD),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +103,8 @@ pub struct SuiteKeybinds {
     pub timer: KeyBinding,
     pub scaffold: KeyBinding,
     pub block_esp: KeyBinding,
+    pub waypoints: KeyBinding,
+    pub waypoint_add: KeyBinding,
 }
 
 impl Default for SuiteKeybinds {
@@ -116,6 +124,8 @@ impl Default for SuiteKeybinds {
             timer: KeyBinding::new(DEFAULT_KEY_TIMER, 0),
             scaffold: KeyBinding::new(DEFAULT_KEY_SCAFFOLD, 0),
             block_esp: KeyBinding::new(DEFAULT_KEY_BLOCK_ESP, 0),
+            waypoints: KeyBinding::new(DEFAULT_KEY_WAYPOINTS, 0),
+            waypoint_add: KeyBinding::new(DEFAULT_KEY_WAYPOINT_ADD, 0),
         }
     }
 }
@@ -137,6 +147,8 @@ impl SuiteKeybinds {
             KEY_TIMER => &mut self.timer,
             KEY_SCAFFOLD => &mut self.scaffold,
             KEY_BLOCK_ESP => &mut self.block_esp,
+            KEY_WAYPOINTS => &mut self.waypoints,
+            KEY_WAYPOINT_ADD => &mut self.waypoint_add,
             _ => return,
         };
         target.key = key;

@@ -1,7 +1,7 @@
 id = "souvenir"
 name = "Souvenir"
-version = "1.6.0"
-description = "Souvenir — all-in-one client-side utility and render client for Horizon with a categorized Render/Movement/Interaction config panel, live keybind display, and config/souvenir.toml persistence: X-Ray, Gamma (fullbright), NoFog, Outline Player ESP, Block ESP (spawners/chests/portals/sculk/rare), long-range Elytra Finder, NewChunks, Timer, Scaffold, Boat Fly, Freecam, AutoFish (Anti-AFK), and Bridging assist."
+version = "1.7.0"
+description = "Souvenir — all-in-one client-side utility and render client for Horizon with a categorized Render/Movement/Interaction config panel, live keybind display, and config/souvenir.toml persistence: X-Ray, Gamma (fullbright), NoFog, Outline Player ESP, Block ESP, Waypoints (3D beacons, projected labels, Nether sync, auto-death, TOML & plain-text coordinate backups), long-range Elytra Finder, NewChunks, Timer, Scaffold, Boat Fly, Freecam, AutoFish (Anti-AFK), and Bridging assist."
 authors = ["horizon-sandbox", "_idom_", "squeeglii", "AdLf0208"]
 license = "MIT"
 api = "0.2"

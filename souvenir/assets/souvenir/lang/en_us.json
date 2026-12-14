@@ -13,5 +13,7 @@
   "key.souvenir.boatfly_toggle": "Toggle Boat Fly",
   "key.souvenir.timer_toggle": "Toggle Timer",
   "key.souvenir.scaffold_toggle": "Toggle Scaffold",
-  "key.souvenir.block_esp_toggle": "Toggle Block ESP"
+  "key.souvenir.block_esp_toggle": "Toggle Block ESP",
+  "key.souvenir.waypoints_toggle": "Toggle Waypoints",
+  "key.souvenir.waypoint_add": "Quick Add Waypoint"
 }
