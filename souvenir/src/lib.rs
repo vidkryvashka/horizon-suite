@@ -1,9 +1,9 @@
-//! Horizon Suite — unified client-side native utility and render mod for Horizon 26.3 (`f1bb66f`).
+//! Souvenir — unified client-side native utility and render client for Horizon 26.3 (`f1bb66f`).
 //!
 //! Includes:
 //! - **Config Panel** (`panel`): categorized dark-glass in-game GUI (**Render** vs **Interaction**)
 //!   with live rebound keybind display, opened with the configured menu key (default **Right Shift**).
-//! - **Persistent Config** (`config`): automatically saved/loaded from `<game_folder>/config/horizon_suite.toml`.
+//! - **Persistent Config** (`config`): automatically saved/loaded from `<game_folder>/config/souvenir.toml`.
 //! - **Render Modules**:
 //!   - **X-Ray** (`xray`): chunk-mesher block filtering with live category toggles (independent of Gamma).
 //!   - **Gamma** (`render`): working fullbright & configurable gamma boost on singleplayer and multiplayer.
@@ -46,7 +46,7 @@ use autofish::{
 use block_esp::{BlockEspSettings, BlockEspTarget, BlockEspTracker};
 use boatfly::{BoatFlyController, BoatFlyInput};
 use bridging::runtime::{Aabb as BridgeAabb, Block as BridgeBlock, World as BridgeWorld};
-use config::{CONFIG_FILE_NAME, SuiteConfig};
+use config::{CONFIG_FILE_NAME, LEGACY_CONFIG_FILE_NAME, SuiteConfig};
 use elytra::{
     END_DIMENSION_ID, ElytraSettings, ElytraTracker, RenderTarget, SiteKind, cardinal_dir,
     project_within_far, relative_bearing,
@@ -103,7 +103,7 @@ pub use xray::{
     should_hide_bits as xray_should_hide_bits,
 };
 
-const ID: &str = "horizon_suite";
+const ID: &str = "souvenir";
 
 const MOVES: [&str; 7] = [
     "key.keyboard.w",
@@ -216,8 +216,23 @@ fn config_path() -> ConfigPath {
     ConfigPath::new(CONFIG_FILE_NAME).expect("static config path is valid")
 }
 
+fn legacy_config_path() -> ConfigPath {
+    ConfigPath::new(LEGACY_CONFIG_FILE_NAME).expect("static legacy config path is valid")
+}
+
 fn load_config_from_disk(host: &dyn ClientHost) -> Option<SuiteConfig> {
     let path = config_path();
+    match host.config_files().read(&path) {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes);
+            Some(SuiteConfig::from_toml(&text))
+        }
+        Err(_) => None,
+    }
+}
+
+fn load_legacy_config_from_disk(host: &dyn ClientHost) -> Option<SuiteConfig> {
+    let path = legacy_config_path();
     match host.config_files().read(&path) {
         Ok(bytes) => {
             let text = String::from_utf8_lossy(&bytes);
@@ -249,6 +264,9 @@ fn ensure_config_loaded(host: &dyn ClientHost, guard: &mut SharedState) {
     guard.config_loaded = true;
     if let Some(loaded) = load_config_from_disk(host) {
         guard.cfg = loaded;
+    } else if let Some(migrated) = load_legacy_config_from_disk(host) {
+        guard.cfg = migrated;
+        save_config_to_disk(host, &guard.cfg);
     } else {
         save_config_to_disk(host, &guard.cfg);
     }
@@ -1426,32 +1444,32 @@ fn draw_elytra_hud(
 impl Hooks for Mod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         let keys = [
-            KeyRegistration::new(KEY_MENU, DEFAULT_KEY_MENU).label("key.horizon_suite.menu"),
+            KeyRegistration::new(KEY_MENU, DEFAULT_KEY_MENU).label("key.souvenir.menu"),
             KeyRegistration::new(KEY_FREECAM, DEFAULT_KEY_FREECAM)
-                .label("key.horizon_suite.freecam_toggle"),
+                .label("key.souvenir.freecam_toggle"),
             KeyRegistration::new(KEY_AUTOFISH, DEFAULT_KEY_AUTOFISH)
-                .label("key.horizon_suite.autofish_toggle"),
+                .label("key.souvenir.autofish_toggle"),
             KeyRegistration::new(KEY_XRAY, DEFAULT_KEY_XRAY)
-                .label("key.horizon_suite.xray_toggle"),
+                .label("key.souvenir.xray_toggle"),
             KeyRegistration::new(KEY_BRIDGING, DEFAULT_KEY_BRIDGING)
-                .label("key.horizon_suite.bridging_toggle"),
+                .label("key.souvenir.bridging_toggle"),
             KeyRegistration::new(KEY_GAMMA, DEFAULT_KEY_GAMMA)
-                .label("key.horizon_suite.gamma_toggle"),
+                .label("key.souvenir.gamma_toggle"),
             KeyRegistration::new(KEY_NOFOG, DEFAULT_KEY_NOFOG)
-                .label("key.horizon_suite.nofog_toggle"),
-            KeyRegistration::new(KEY_ESP, DEFAULT_KEY_ESP).label("key.horizon_suite.esp_toggle"),
+                .label("key.souvenir.nofog_toggle"),
+            KeyRegistration::new(KEY_ESP, DEFAULT_KEY_ESP).label("key.souvenir.esp_toggle"),
             KeyRegistration::new(KEY_ELYTRA, DEFAULT_KEY_ELYTRA)
-                .label("key.horizon_suite.elytra_toggle"),
+                .label("key.souvenir.elytra_toggle"),
             KeyRegistration::new(KEY_NEWCHUNKS, DEFAULT_KEY_NEWCHUNKS)
-                .label("key.horizon_suite.newchunks_toggle"),
+                .label("key.souvenir.newchunks_toggle"),
             KeyRegistration::new(KEY_BOATFLY, DEFAULT_KEY_BOATFLY)
-                .label("key.horizon_suite.boatfly_toggle"),
+                .label("key.souvenir.boatfly_toggle"),
             KeyRegistration::new(KEY_TIMER, DEFAULT_KEY_TIMER)
-                .label("key.horizon_suite.timer_toggle"),
+                .label("key.souvenir.timer_toggle"),
             KeyRegistration::new(KEY_SCAFFOLD, DEFAULT_KEY_SCAFFOLD)
-                .label("key.horizon_suite.scaffold_toggle"),
+                .label("key.souvenir.scaffold_toggle"),
             KeyRegistration::new(KEY_BLOCK_ESP, DEFAULT_KEY_BLOCK_ESP)
-                .label("key.horizon_suite.block_esp_toggle"),
+                .label("key.souvenir.block_esp_toggle"),
         ];
         for key in keys {
             r.register_key_mapping(key);
@@ -2013,7 +2031,7 @@ impl Hooks for Mod {
     // --- Client Tick ---
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
-        // 0. Ensure config loaded from <game_folder>/config/horizon_suite.toml & tick panel status.
+        // 0. Ensure config loaded from <game_folder>/config/souvenir.toml & tick panel status.
         let (mut close_req, mut fc_toggle_req, mut cfg) = {
             let Ok(mut guard) = state().lock() else {
                 return;
@@ -2059,11 +2077,11 @@ impl Hooks for Mod {
         if fc_toggle_req {
             if freecam::active() {
                 exit_freecam(host);
-                notify(host, chat_feedback, "[Suite] Freecam: OFF");
+                notify(host, chat_feedback, "[Souvenir] Freecam: OFF");
             } else {
                 enter_freecam(host, cfg.freecam);
                 if freecam::active() {
-                    notify(host, chat_feedback, "[Suite] Freecam: ON");
+                    notify(host, chat_feedback, "[Souvenir] Freecam: ON");
                 }
             }
         }
@@ -2075,9 +2093,9 @@ impl Hooks for Mod {
                 host,
                 chat_feedback,
                 if cfg.autofish.enabled {
-                    "[Suite] AutoFish: ON"
+                    "[Souvenir] AutoFish: ON"
                 } else {
-                    "[Suite] AutoFish: OFF"
+                    "[Souvenir] AutoFish: OFF"
                 },
             );
         }
@@ -2089,9 +2107,9 @@ impl Hooks for Mod {
                 host,
                 chat_feedback,
                 if cfg.xray.enabled {
-                    "[Suite] X-Ray: ON"
+                    "[Souvenir] X-Ray: ON"
                 } else {
-                    "[Suite] X-Ray: OFF"
+                    "[Souvenir] X-Ray: OFF"
                 },
             );
         }
@@ -2103,9 +2121,9 @@ impl Hooks for Mod {
                 host,
                 chat_feedback,
                 if cfg.bridging_enabled {
-                    "[Suite] Bridging: ON"
+                    "[Souvenir] Bridging: ON"
                 } else {
-                    "[Suite] Bridging: OFF"
+                    "[Souvenir] Bridging: OFF"
                 },
             );
         }
@@ -2115,12 +2133,12 @@ impl Hooks for Mod {
             cfg_dirty = true;
             let msg = if cfg.gamma.enabled {
                 if cfg.gamma.fullbright {
-                    "[Suite] Gamma: ON (Fullbright)".to_owned()
+                    "[Souvenir] Gamma: ON (Fullbright)".to_owned()
                 } else {
-                    format!("[Suite] Gamma: ON ({:.1}x)", cfg.gamma.level)
+                    format!("[Souvenir] Gamma: ON ({:.1}x)", cfg.gamma.level)
                 }
             } else {
-                "[Suite] Gamma: OFF".to_owned()
+                "[Souvenir] Gamma: OFF".to_owned()
             };
             notify(host, chat_feedback, &msg);
         }
@@ -2132,9 +2150,9 @@ impl Hooks for Mod {
                 host,
                 chat_feedback,
                 if cfg.nofog.enabled {
-                    "[Suite] NoFog: ON"
+                    "[Souvenir] NoFog: ON"
                 } else {
-                    "[Suite] NoFog: OFF"
+                    "[Souvenir] NoFog: OFF"
                 },
             );
         }
@@ -2146,9 +2164,9 @@ impl Hooks for Mod {
                 host,
                 chat_feedback,
                 if cfg.esp.enabled {
-                    "[Suite] Player ESP: ON"
+                    "[Souvenir] Player ESP: ON"
                 } else {
-                    "[Suite] Player ESP: OFF"
+                    "[Souvenir] Player ESP: OFF"
                 },
             );
         }
@@ -2163,9 +2181,9 @@ impl Hooks for Mod {
                 host,
                 chat_feedback,
                 if cfg.elytra.enabled {
-                    "[Suite] Elytra Finder: ON"
+                    "[Souvenir] Elytra Finder: ON"
                 } else {
-                    "[Suite] Elytra Finder: OFF"
+                    "[Souvenir] Elytra Finder: OFF"
                 },
             );
         }
@@ -2180,9 +2198,9 @@ impl Hooks for Mod {
                 host,
                 chat_feedback,
                 if cfg.newchunks.enabled {
-                    "[Suite] NewChunks: ON"
+                    "[Souvenir] NewChunks: ON"
                 } else {
-                    "[Suite] NewChunks: OFF"
+                    "[Souvenir] NewChunks: OFF"
                 },
             );
         }
@@ -2194,9 +2212,9 @@ impl Hooks for Mod {
                 host,
                 chat_feedback,
                 if cfg.boatfly.enabled {
-                    "[Suite] Boat Fly: ON"
+                    "[Souvenir] Boat Fly: ON"
                 } else {
-                    "[Suite] Boat Fly: OFF"
+                    "[Souvenir] Boat Fly: OFF"
                 },
             );
         }
@@ -2205,9 +2223,9 @@ impl Hooks for Mod {
             cfg.timer.enabled = !cfg.timer.enabled;
             cfg_dirty = true;
             let msg = if cfg.timer.enabled {
-                format!("[Suite] Timer: ON ({:.2}x)", cfg.timer.speed)
+                format!("[Souvenir] Timer: ON ({:.2}x)", cfg.timer.speed)
             } else {
-                "[Suite] Timer: OFF".to_owned()
+                "[Souvenir] Timer: OFF".to_owned()
             };
             notify(host, chat_feedback, &msg);
         }
@@ -2219,9 +2237,9 @@ impl Hooks for Mod {
                 host,
                 chat_feedback,
                 if cfg.scaffold.enabled {
-                    "[Suite] Scaffold: ON"
+                    "[Souvenir] Scaffold: ON"
                 } else {
-                    "[Suite] Scaffold: OFF"
+                    "[Souvenir] Scaffold: OFF"
                 },
             );
         }
@@ -2236,9 +2254,9 @@ impl Hooks for Mod {
                 host,
                 chat_feedback,
                 if cfg.block_esp.enabled {
-                    "[Suite] Block ESP: ON"
+                    "[Souvenir] Block ESP: ON"
                 } else {
-                    "[Suite] Block ESP: OFF"
+                    "[Souvenir] Block ESP: OFF"
                 },
             );
         }
@@ -2331,7 +2349,7 @@ impl Hooks for Mod {
                 let dist = dx.hypot(dz).round() as i32;
                 let dir = cardinal_dir(dx, dz);
                 let _ = host.chat_line(Text::literal(format!(
-                    "[Suite] {} found at X={} Y={} Z={} ({dist}m {dir})",
+                    "[Souvenir] {} found at X={} Y={} Z={} ({dist}m {dir})",
                     alert.kind.alert_label(),
                     alert.pos[0],
                     alert.pos[1],
@@ -2428,7 +2446,7 @@ impl Hooks for Mod {
                     host,
                     chat_feedback,
                     &format!(
-                        "[Suite] AutoFish stopped recasting: rod durability low ({rem} left)."
+                        "[Souvenir] AutoFish stopped recasting: rod durability low ({rem} left)."
                     ),
                 );
             }
@@ -2437,7 +2455,7 @@ impl Hooks for Mod {
                     host,
                     chat_feedback,
                     &format!(
-                        "[Suite] AutoFish stopped recasting: rod durability low ({rem} left)."
+                        "[Souvenir] AutoFish stopped recasting: rod durability low ({rem} left)."
                     ),
                 );
             }

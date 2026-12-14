@@ -1,6 +1,6 @@
 fn xray_visibility(game: &Game<'_>, state: BlockStateId, hidden: &mut bool) {
-    let settings_bits = mod_horizon_suite::xray_settings_bits();
-    if (settings_bits & mod_horizon_suite::XRAY_BIT_ENABLED) == 0 {
+    let settings_bits = mod_souvenir::xray_settings_bits();
+    if (settings_bits & mod_souvenir::XRAY_BIT_ENABLED) == 0 {
         return;
     }
 
@@ -9,7 +9,7 @@ fn xray_visibility(game: &Game<'_>, state: BlockStateId, hidden: &mut bool) {
             const { std::cell::RefCell::new(None) };
     }
 
-    let registry = game.__horizon_mixins_horizon_suite_pack().assets.registry;
+    let registry = game.__horizon_mixins_souvenir_pack().assets.registry;
     let reg_ptr = registry as *const _ as usize;
 
     XRAY_TABLE.with(|cell| {
@@ -24,14 +24,14 @@ fn xray_visibility(game: &Game<'_>, state: BlockStateId, hidden: &mut bool) {
             for (idx, slot) in table.iter_mut().enumerate() {
                 if let Some(st) = registry.state(horizon_world::registry::BlockStateId(idx as u32))
                 {
-                    *slot = mod_horizon_suite::xray_classify_block_bits(&st.name);
+                    *slot = mod_souvenir::xray_classify_block_bits(&st.name);
                 }
             }
             *guard = Some((reg_ptr, table));
         }
         if let Some((_, table)) = guard.as_ref()
             && let Some(&block_bits) = table.get(state.0 as usize)
-            && mod_horizon_suite::xray_should_hide_bits(block_bits, settings_bits)
+            && mod_souvenir::xray_should_hide_bits(block_bits, settings_bits)
         {
             *hidden = true;
         }

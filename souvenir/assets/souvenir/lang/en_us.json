@@ -1,0 +1,17 @@
+{
+  "key.category.souvenir": "Souvenir",
+  "key.souvenir.menu": "Open Config Panel",
+  "key.souvenir.freecam_toggle": "Toggle Freecam",
+  "key.souvenir.autofish_toggle": "Toggle AutoFish",
+  "key.souvenir.xray_toggle": "Toggle X-Ray",
+  "key.souvenir.bridging_toggle": "Toggle Bridging",
+  "key.souvenir.gamma_toggle": "Toggle Gamma",
+  "key.souvenir.nofog_toggle": "Toggle NoFog",
+  "key.souvenir.esp_toggle": "Toggle Player ESP",
+  "key.souvenir.elytra_toggle": "Toggle Elytra Finder",
+  "key.souvenir.newchunks_toggle": "Toggle NewChunks",
+  "key.souvenir.boatfly_toggle": "Toggle Boat Fly",
+  "key.souvenir.timer_toggle": "Toggle Timer",
+  "key.souvenir.scaffold_toggle": "Toggle Scaffold",
+  "key.souvenir.block_esp_toggle": "Toggle Block ESP"
+}

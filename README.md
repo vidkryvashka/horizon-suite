@@ -1,6 +1,6 @@
-# Horizon Sandbox — Horizon Suite (`horizon_suite`)
+# Souvenir (`souvenir`)
 
-A collection of client-side Rust native mods for **Horizon** (Minecraft `26.3`), centered on **Horizon Suite `v1.6.0`** — an all-in-one utility and render mod with a categorized (**Render** / **Movement** / **Interaction**) in-game configuration panel, live keybind sync, and persistent TOML settings.
+A client-side Rust native utility and render client for **Horizon** (Minecraft `26.3`), currently **Souvenir `v1.6.0`** — featuring a categorized (**Render** / **Movement** / **Interaction**) in-game configuration panel, live keybind sync, and persistent TOML settings.
 
 > **Compatibility**: Built for **Horizon Nightly 2026-11-22** (`f1bb66f353cf67f2aa4665293fc75c8d91186fc7`, game `26.3`, mod API `0.2`). Marked `side = "client"` so it works in both **singleplayer** and **multiplayer** without requiring server-side installation.
 
@@ -10,7 +10,7 @@ A collection of client-side Rust native mods for **Horizon** (Minecraft `26.3`),
 
 ```text
 horizon-sandbox/
-├── horizon-suite-f1bb66f/      # Active unified mod: Horizon Suite v1.6.0 (recommended)
+├── souvenir/                   # Active unified client: Souvenir v1.6.0
 │   ├── horizon-mod.toml        # Mod manifest, native bridges, and mixins
 │   ├── Cargo.toml / Cargo.lock # Rust crate configuration
 │   ├── assets/                 # Localization (en_us.json keybind names)
@@ -18,7 +18,7 @@ horizon-sandbox/
 │       ├── lib.rs              # Horizon Hooks registration & runtime integration
 │       ├── panel.rs            # Categorized Render / Movement / Interaction config panel
 │       ├── keybinds.rs         # Live keybind sync & key formatting from Horizon settings
-│       ├── config.rs           # TOML persistence (<game_folder>/config/horizon_suite.toml)
+│       ├── config.rs           # TOML persistence (<game_folder>/config/souvenir.toml)
 │       ├── xray.rs             # Lock-free X-Ray block classification & visibility filters
 │       ├── render.rs           # Gamma (fullbright), NoFog, and Outline Player ESP logic
 │       ├── block_esp.rs        # Configurable 3D Block ESP (spawners, chests, portals, sculk, rare)
@@ -43,7 +43,7 @@ horizon-sandbox/
 
 ## Included Modules & Default Keybinds
 
-All keybinds are registered under **Options → Controls → Horizon Suite** and can be rebound freely. The in-game panel automatically syncs and displays your **live** bound keys across the sidebar, toggles, General summary, and footer close hint.
+All keybinds are registered under **Options → Controls → Souvenir** and can be rebound freely. The in-game panel automatically syncs and displays your **live** bound keys across the sidebar, toggles, General summary, and footer close hint.
 
 | Category | Module | Default Key | Summary |
 |---|---|---|---|
@@ -66,9 +66,9 @@ All keybinds are registered under **Options → Controls → Horizon Suite** and
 
 ## Building, Testing & Installing (macOS)
 
-### 1. Package & Install `horizon_suite.hmod`
+### 1. Package & Install `souvenir.hmod`
 
-From `horizon-suite-f1bb66f/`:
+From `souvenir/`:
 
 ```bash
 # Refresh the clean registry-only Cargo.lock for Horizon's native mod builder
@@ -76,14 +76,14 @@ From `horizon-suite-f1bb66f/`:
 
 # Package the .hmod archive
 mkdir -p target/horizon-mod
-rm -f target/horizon-mod/horizon_suite.hmod
-zip -rq target/horizon-mod/horizon_suite.hmod \
+rm -f target/horizon-mod/souvenir.hmod
+zip -rq target/horizon-mod/souvenir.hmod \
   horizon-mod.toml Cargo.toml Cargo.lock LICENSE README.md assets src \
   -x "*.DS_Store"
 
 # Copy into Horizon's native mods folder
-cp target/horizon-mod/horizon_suite.hmod \
-  "$HOME/Library/Application Support/horizon/horizon-native-mods/horizon_suite.hmod"
+cp target/horizon-mod/souvenir.hmod \
+  "$HOME/Library/Application Support/horizon/horizon-native-mods/souvenir.hmod"
 ```
 
 ### 2. Build Native Mods for Your Horizon Instance
@@ -93,7 +93,7 @@ cp target/horizon-mod/horizon_suite.hmod \
   --instance Horizon --trust-native-code
 ```
 
-> Do not pass a single-mod path argument if you want Horizon to keep all other installed native mods compiled alongside `horizon_suite`.
+> Do not pass a single-mod path argument if you want Horizon to keep all other installed native mods compiled alongside `souvenir`.
 
 ### 3. Running Unit Tests
 
@@ -111,7 +111,7 @@ rm -rf .horizon
 
 ## Native Mixins & Bridges
 
-`horizon_suite` uses six targeted client-side mixins declared in [`horizon-suite-f1bb66f/horizon-mod.toml`](horizon-suite-f1bb66f/horizon-mod.toml):
+`souvenir` uses six targeted client-side mixins declared in [`souvenir/horizon-mod.toml`](souvenir/horizon-mod.toml):
 
 | Mixin ID | Target | Kind | Purpose |
 |---|---|---|---|
@@ -126,4 +126,4 @@ rm -rf .horizon
 
 ## License
 
-Licensed under the **MIT License** — see [`horizon-suite-f1bb66f/LICENSE`](horizon-suite-f1bb66f/LICENSE).
+Licensed under the **MIT License** — see [`souvenir/LICENSE`](souvenir/LICENSE).

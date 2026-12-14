@@ -1,6 +1,6 @@
-# Horizon Suite (`horizon_suite`) — v1.6.0
+# Souvenir (`souvenir`) — v1.6.0
 
-All-in-one client-side native utility and render suite for **Horizon Nightly 2026-11-22 (`f1bb66f`, game `26.3`, API `0.2`)**.
+All-in-one client-side native utility and render client for **Horizon Nightly 2026-11-22 (`f1bb66f`, game `26.3`, API `0.2`)**.
 
 Marked `side = "client"` — works in both **singleplayer** and **multiplayer** without requiring server-side installation.
 
@@ -8,9 +8,9 @@ Marked `side = "client"` — works in both **singleplayer** and **multiplayer** 
 
 ## Config Panel & Persistent Settings
 
-- Press your configured menu key (default **`Right Shift`**, rebindable under **Options → Controls → Horizon Suite → Open Config Panel**) to open the categorized **Horizon Suite Panel** (**General**, **RENDER**, **MOVEMENT**, and **INTERACTION** sections).
+- Press your configured menu key (default **`Right Shift`**, rebindable under **Options → Controls → Souvenir → Open Config Panel**) to open the categorized **Souvenir Panel** (**General**, **RENDER**, **MOVEMENT**, and **INTERACTION** sections).
 - All sidebar badges, toggle labels, General key summaries, and the footer close hint update **live** whenever you rebind any key in Minecraft's Controls menu.
-- Settings are automatically saved to and loaded from **`<game_folder>/config/horizon_suite.toml`** (on macOS: `~/Library/Application Support/horizon/config/horizon_suite.toml`).
+- Settings are automatically saved to and loaded from **`<game_folder>/config/souvenir.toml`** (on macOS: `~/Library/Application Support/horizon/config/souvenir.toml`), with automatic migration from legacy `config/horizon_suite.toml` if present.
 
 ---
 
@@ -48,7 +48,7 @@ Marked `side = "client"` — works in both **singleplayer** and **multiplayer** 
 
 ---
 
-## Configuration Schema (`config/horizon_suite.toml`)
+## Configuration Schema (`config/souvenir.toml`)
 
 ```toml
 [general]
@@ -198,11 +198,11 @@ place_delay = 0
 ```bash
 /Applications/Horizon.app/Contents/MacOS/horizon-launcher native-lock --update-lock .
 mkdir -p target/horizon-mod
-rm -f target/horizon-mod/horizon_suite.hmod
-zip -rq target/horizon-mod/horizon_suite.hmod \
+rm -f target/horizon-mod/souvenir.hmod
+zip -rq target/horizon-mod/souvenir.hmod \
   horizon-mod.toml Cargo.toml Cargo.lock LICENSE README.md assets src -x "*.DS_Store"
-cp target/horizon-mod/horizon_suite.hmod \
-  "$HOME/Library/Application Support/horizon/horizon-native-mods/horizon_suite.hmod"
+cp target/horizon-mod/souvenir.hmod \
+  "$HOME/Library/Application Support/horizon/horizon-native-mods/souvenir.hmod"
 /Applications/Horizon.app/Contents/MacOS/horizon-launcher native-build \
   --instance Horizon --trust-native-code
 ```

@@ -1,4 +1,4 @@
-//! In-game Horizon Suite configuration panel (opened via the configured menu key, default Right Shift).
+//! In-game Souvenir configuration panel (opened via the configured menu key, default Right Shift).
 //! Pure layout, hit-testing, interaction, and rendering via [`PanelCanvas`] so it can be
 //! thoroughly unit-tested without game state.
 
@@ -267,7 +267,7 @@ impl Tab {
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Tab::General => "Suite preferences, live keybinds, and file persistence",
+            Tab::General => "Souvenir preferences, live keybinds, and file persistence",
             Tab::XRay => "Fast chunk-mesher ore & block filters (LOD-free)",
             Tab::Gamma => "Fullbright & brightness boost (works on all servers)",
             Tab::NoFog => "Independent fog removal by environment type",
@@ -693,8 +693,8 @@ impl PanelState {
         canvas.fill([p[0], p[1], 3.0, HEADER_H], ACCENT);
         canvas.fill([p[0], p[1] + HEADER_H - 1.0, p[2], 1.0], DIVIDER);
 
-        canvas.text("HORIZON SUITE", [p[0] + 10.0, p[1] + 10.0], TEXT_PRIMARY, true);
-        let title_w = canvas.text_width("HORIZON SUITE");
+        canvas.text("SOUVENIR", [p[0] + 10.0, p[1] + 10.0], TEXT_PRIMARY, true);
+        let title_w = canvas.text_width("SOUVENIR");
         canvas.text(
             &format!("v{SUITE_VERSION}"),
             [p[0] + 16.0 + title_w, p[1] + 10.0],
@@ -1137,7 +1137,7 @@ fn build_rows(tab: Tab, cfg: &SuiteConfig, ctx: PanelContext<'_>) -> Vec<RowKind
             },
             RowKind::Info {
                 label: "Rebind Keys",
-                value: "Options -> Controls -> Horizon Suite".to_owned(),
+                value: "Options -> Controls -> Souvenir".to_owned(),
             },
             RowKind::Info {
                 label: "Config File",
@@ -2589,6 +2589,7 @@ mod tests {
             panel.render(&mut canvas, [0.0, 0.0], &cfg, ctx);
             assert_eq!(canvas.clips, 0, "push_clip / pop_clip must stay balanced");
             assert!(canvas.fills > 10);
+            assert!(canvas.texts.iter().any(|t| t == "SOUVENIR"));
             assert!(canvas.texts.iter().any(|t| t == "RENDER"));
             assert!(canvas.texts.iter().any(|t| t == "MOVEMENT"));
             if tab == Tab::XRay {

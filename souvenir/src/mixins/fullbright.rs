@@ -1,16 +1,16 @@
 fn fullbright(game: &mut Game<'_>) {
-    let settings = game.__horizon_mixins_horizon_suite_settings();
+    let settings = game.__horizon_mixins_souvenir_settings();
     let settings_gamma = settings.gamma;
     let camera_far = ((settings.render_distance.max(2) as f32) * 64.0)
         .max((settings.cloud_range.max(2) as f32) * 16.0);
-    mod_horizon_suite::set_camera_far(camera_far);
+    mod_souvenir::set_camera_far(camera_far);
 
     let renderer_gamma = game
-        .__horizon_mixins_horizon_suite_renderer()
+        .__horizon_mixins_souvenir_renderer()
         .as_ref()
         .map(|r| r.gamma);
-    let cmd = mod_horizon_suite::take_gamma_command(settings_gamma, renderer_gamma);
-    if let Some(renderer) = game.__horizon_mixins_horizon_suite_renderer().as_mut() {
+    let cmd = mod_souvenir::take_gamma_command(settings_gamma, renderer_gamma);
+    if let Some(renderer) = game.__horizon_mixins_souvenir_renderer().as_mut() {
         if let Some(gamma) = cmd.gamma
             && renderer.gamma != gamma
         {
@@ -22,35 +22,35 @@ fn fullbright(game: &mut Game<'_>) {
     }
 
     // Sync live user-bound keybinds from Horizon settings whenever requested.
-    if mod_horizon_suite::take_keybind_sync_request() {
-        let mods = &game.__horizon_mixins_horizon_suite_settings().mods;
-        let mut updates = Vec::with_capacity(mod_horizon_suite::KEYBIND_DEFAULTS.len());
-        for &(id, default_key) in &mod_horizon_suite::KEYBIND_DEFAULTS {
-            let (bound_key, modifiers) = mods.binding("horizon_suite", id, (default_key, 0));
+    if mod_souvenir::take_keybind_sync_request() {
+        let mods = &game.__horizon_mixins_souvenir_settings().mods;
+        let mut updates = Vec::with_capacity(mod_souvenir::KEYBIND_DEFAULTS.len());
+        for &(id, default_key) in &mod_souvenir::KEYBIND_DEFAULTS {
+            let (bound_key, modifiers) = mods.binding("souvenir", id, (default_key, 0));
             updates.push((id, bound_key, modifiers));
         }
-        mod_horizon_suite::submit_keybinds(updates);
+        mod_souvenir::submit_keybinds(updates);
     }
 
     // Probe singleplayer integrated-server world seed once per world session (non-blocking).
-    if mod_horizon_suite::take_auto_seed_probe() {
-        if let Some(integrated) = game.__horizon_mixins_horizon_suite_integrated().as_ref() {
+    if mod_souvenir::take_auto_seed_probe() {
+        if let Some(integrated) = game.__horizon_mixins_souvenir_integrated().as_ref() {
             let _ = integrated.post(|srv| {
-                let seed = srv.__horizon_mixins_horizon_suite_level().seed;
-                mod_horizon_suite::set_elytra_auto_seed(seed);
+                let seed = srv.__horizon_mixins_souvenir_level().seed;
+                mod_souvenir::set_elytra_auto_seed(seed);
             });
-        } else if game.__horizon_mixins_horizon_suite_remote().is_none() {
-            mod_horizon_suite::set_elytra_auto_seed(
-                game.__horizon_mixins_horizon_suite_level().seed,
+        } else if game.__horizon_mixins_souvenir_remote().is_none() {
+            mod_souvenir::set_elytra_auto_seed(
+                game.__horizon_mixins_souvenir_level().seed,
             );
         }
     }
 
     // Update cached valid hotbar block slot for Scaffold auto-switch (works in SP + MP).
-    if mod_horizon_suite::scaffold_active() {
+    if mod_souvenir::scaffold_active() {
         static SCAFFOLD_BLOCKS: std::sync::Mutex<Option<(usize, std::collections::HashSet<String>)>> =
             std::sync::Mutex::new(None);
-        let registry = game.__horizon_mixins_horizon_suite_pack().assets.registry;
+        let registry = game.__horizon_mixins_souvenir_pack().assets.registry;
         let reg_ptr = registry as *const _ as usize;
         if let Ok(mut guard) = SCAFFOLD_BLOCKS.lock() {
             let rebuild = match guard.as_ref() {
@@ -62,7 +62,7 @@ fn fullbright(game: &mut Game<'_>) {
                 for idx in 0..registry.len() {
                     if let Some(st) =
                         registry.state(horizon_world::registry::BlockStateId(idx as u32))
-                        && mod_horizon_suite::scaffold_is_valid_block(&st.name)
+                        && mod_souvenir::scaffold_is_valid_block(&st.name)
                     {
                         set.insert(st.name.clone());
                     }
@@ -72,7 +72,7 @@ fn fullbright(game: &mut Game<'_>) {
             if let Some((_, valid)) = guard.as_ref() {
                 let mut found: Option<u8> = None;
                 for (idx, slot) in game
-                    .__horizon_mixins_horizon_suite_inventory()
+                    .__horizon_mixins_souvenir_inventory()
                     .iter()
                     .take(9)
                     .enumerate()
@@ -85,25 +85,25 @@ fn fullbright(game: &mut Game<'_>) {
                         break;
                     }
                 }
-                mod_horizon_suite::set_scaffold_hotbar_slot(found);
+                mod_souvenir::set_scaffold_hotbar_slot(found);
             }
         }
     }
 
-    let do_elytra = mod_horizon_suite::take_elytra_scan_request();
-    let do_newchunks = mod_horizon_suite::take_newchunks_scan_request();
-    let do_block_esp = mod_horizon_suite::take_block_esp_scan_request();
+    let do_elytra = mod_souvenir::take_elytra_scan_request();
+    let do_newchunks = mod_souvenir::take_newchunks_scan_request();
+    let do_block_esp = mod_souvenir::take_block_esp_scan_request();
 
     if do_elytra {
-        use mod_horizon_suite::{
+        use mod_souvenir::{
             ChunkObservation, ELYTRA_ITEM_ID, ScanBatch, TAG_BREWING_STAND, TAG_CITY_ACCENT,
             TAG_DRAGON_HEAD, TAG_NONE, TAG_PURPUR, elytra_chunk_stamps, elytra_classify_block,
             elytra_should_scan_dim, submit_elytra_scan,
         };
 
-        let dim_id = game.__horizon_mixins_horizon_suite_dim().id();
-        let auto_seed = if game.__horizon_mixins_horizon_suite_remote().is_none() {
-            Some(game.__horizon_mixins_horizon_suite_level().seed)
+        let dim_id = game.__horizon_mixins_souvenir_dim().id();
+        let auto_seed = if game.__horizon_mixins_souvenir_remote().is_none() {
+            Some(game.__horizon_mixins_souvenir_level().seed)
         } else {
             None
         };
@@ -118,7 +118,7 @@ fn fullbright(game: &mut Game<'_>) {
         } else {
             static TAG_TABLE: std::sync::Mutex<Option<(usize, Vec<u8>)>> =
                 std::sync::Mutex::new(None);
-            let registry = game.__horizon_mixins_horizon_suite_pack().assets.registry;
+            let registry = game.__horizon_mixins_souvenir_pack().assets.registry;
             let reg_ptr = registry as *const _ as usize;
 
             if let Ok(mut table_guard) = TAG_TABLE.lock() {
@@ -143,7 +143,7 @@ fn fullbright(game: &mut Game<'_>) {
                         |state_id: u32| -> u8 { tags.get(state_id as usize).copied().unwrap_or(0) };
 
                     let mut elytra_frames = Vec::new();
-                    for frame in game.__horizon_mixins_horizon_suite_item_frames().iter() {
+                    for frame in game.__horizon_mixins_souvenir_item_frames().iter() {
                         if frame
                             .item
                             .as_ref()
@@ -157,7 +157,7 @@ fn fullbright(game: &mut Game<'_>) {
                     let mut chunks = Vec::new();
                     let mut buf = [0u32; 4096];
 
-                    for (&(cx, cz), chunk) in &game.__horizon_mixins_horizon_suite_world().chunks {
+                    for (&(cx, cz), chunk) in &game.__horizon_mixins_souvenir_world().chunks {
                         let stamp = std::sync::Arc::as_ptr(chunk) as usize;
                         if cached.get(&(cx, cz)).copied() == Some(stamp) {
                             continue;
@@ -256,15 +256,15 @@ fn fullbright(game: &mut Game<'_>) {
     }
 
     if do_newchunks {
-        use mod_horizon_suite::{
+        use mod_souvenir::{
             NewChunksBatch, newchunks_is_flowing_fluid, newchunks_seen_snapshot,
             submit_newchunks_scan,
         };
 
         static NC_FLUID_TABLE: std::sync::Mutex<Option<(usize, Vec<bool>)>> =
             std::sync::Mutex::new(None);
-        let dim_id = game.__horizon_mixins_horizon_suite_dim().id();
-        let registry = game.__horizon_mixins_horizon_suite_pack().assets.registry;
+        let dim_id = game.__horizon_mixins_souvenir_dim().id();
+        let registry = game.__horizon_mixins_souvenir_pack().assets.registry;
         let reg_ptr = registry as *const _ as usize;
 
         if let Ok(mut guard) = NC_FLUID_TABLE.lock() {
@@ -292,7 +292,7 @@ fn fullbright(game: &mut Game<'_>) {
                 let mut initial_chunks = Vec::new();
                 let mut buf = [0u32; 4096];
 
-                for (&(cx, cz), chunk) in &game.__horizon_mixins_horizon_suite_world().chunks {
+                for (&(cx, cz), chunk) in &game.__horizon_mixins_souvenir_world().chunks {
                     if seen.contains(&(cx, cz)) {
                         continue;
                     }
@@ -328,15 +328,15 @@ fn fullbright(game: &mut Game<'_>) {
     }
 
     if do_block_esp {
-        use mod_horizon_suite::{
+        use mod_souvenir::{
             BLOCK_ESP_TAG_NONE, BlockEspBatch, ChunkBlockEspScan, block_esp_chunk_stamps,
             block_esp_classify_block, submit_block_esp_scan,
         };
 
         static BLOCK_ESP_TABLE: std::sync::Mutex<Option<(usize, Vec<u8>)>> =
             std::sync::Mutex::new(None);
-        let dim_id = game.__horizon_mixins_horizon_suite_dim().id();
-        let registry = game.__horizon_mixins_horizon_suite_pack().assets.registry;
+        let dim_id = game.__horizon_mixins_souvenir_dim().id();
+        let registry = game.__horizon_mixins_souvenir_pack().assets.registry;
         let reg_ptr = registry as *const _ as usize;
 
         if let Ok(mut guard) = BLOCK_ESP_TABLE.lock() {
@@ -361,7 +361,7 @@ fn fullbright(game: &mut Game<'_>) {
                     tags.get(sid as usize).copied().unwrap_or(BLOCK_ESP_TAG_NONE)
                 };
                 let cached = block_esp_chunk_stamps();
-                let world_chunks = &game.__horizon_mixins_horizon_suite_world().chunks;
+                let world_chunks = &game.__horizon_mixins_souvenir_world().chunks;
                 let mut loaded_chunks = Vec::with_capacity(world_chunks.len());
                 let mut scanned_chunks = Vec::new();
                 let mut buf = [0u32; 4096];

@@ -1,0 +1,13 @@
+[package]
+name = "mod-souvenir"
+version = "1.6.0"
+edition = "2024"
+license = "MIT"
+description = "Souvenir — all-in-one Horizon native utility & render client (categorized Render/Movement/Interaction panel with live keybinds, X-Ray, Gamma, NoFog, Outline Player ESP, Block ESP, long-range Elytra Finder, NewChunks, Timer, Scaffold, Boat Fly, Freecam, AutoFish Anti-AFK, Bridging)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }

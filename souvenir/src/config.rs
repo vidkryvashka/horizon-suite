@@ -1,4 +1,4 @@
-//! Persistent configuration for Horizon Suite, stored as `config/horizon_suite.toml`
+//! Persistent configuration for Souvenir, stored as `config/souvenir.toml`
 //! inside the Horizon game folder via `ConfigHost::config_files`.
 
 use crate::autofish;
@@ -12,8 +12,10 @@ use crate::scaffold::ScaffoldSettings;
 use crate::timer::TimerSettings;
 use crate::xray;
 
-/// Relative path inside the game's `config/` directory (`<game_folder>/config/horizon_suite.toml`).
-pub const CONFIG_FILE_NAME: &str = "horizon_suite.toml";
+/// Relative path inside the game's `config/` directory (`<game_folder>/config/souvenir.toml`).
+pub const CONFIG_FILE_NAME: &str = "souvenir.toml";
+/// Legacy config filename migrated automatically when `config/souvenir.toml` does not exist yet.
+pub const LEGACY_CONFIG_FILE_NAME: &str = "horizon_suite.toml";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SuiteConfig {
@@ -58,8 +60,8 @@ impl SuiteConfig {
     /// Serializes the full suite configuration to a clean, human-editable TOML document.
     pub fn to_toml(&self) -> String {
         let mut out = String::with_capacity(3072);
-        out.push_str("# Horizon Suite configuration\n");
-        out.push_str("# Saved automatically in <game_folder>/config/horizon_suite.toml\n\n");
+        out.push_str("# Souvenir configuration\n");
+        out.push_str("# Saved automatically in <game_folder>/config/souvenir.toml\n\n");
 
         out.push_str("[general]\n");
         out.push_str(&format!("chat_feedback = {}\n\n", self.chat_feedback));
