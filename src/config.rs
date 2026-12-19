@@ -1,17 +1,22 @@
 //! Persistent configuration for Souvenir, stored as `config/souvenir.toml`
 //! inside the Horizon game folder via `ConfigHost::config_files`.
 
+use crate::autoclicker::AutoClickerSettings;
 use crate::autofish;
 use crate::block_esp::BlockEspSettings;
 use crate::boatfly::BoatFlySettings;
+use crate::chunk_borders::ChunkBordersSettings;
 use crate::elytra::{ElytraSettings, parse_seed_str};
 use crate::freecam;
+use crate::mob_esp::MobEspSettings;
 use crate::newchunks::NewChunksSettings;
 use crate::render::{EspSettings, GammaSettings, NoFogSettings};
 use crate::scaffold::ScaffoldSettings;
 use crate::timer::TimerSettings;
+use crate::tooltips::{BetterTooltipsSettings, ShulkerViewSettings};
 use crate::waypoints::WaypointSettings;
 use crate::xray;
+use crate::zoom::ZoomSettings;
 
 /// Relative path inside the game's `config/` directory (`<game_folder>/config/souvenir.toml`).
 pub const CONFIG_FILE_NAME: &str = "souvenir.toml";
@@ -22,14 +27,21 @@ pub const LEGACY_CONFIG_FILE_NAME: &str = "horizon_suite.toml";
 pub struct SuiteConfig {
     pub chat_feedback: bool,
     pub safe_mode: bool,
+    pub smooth_mono_font: bool,
     pub freecam: freecam::Settings,
+    pub zoom: ZoomSettings,
     pub autofish: autofish::Settings,
+    pub autoclicker: AutoClickerSettings,
     pub xray: xray::Settings,
     pub bridging_enabled: bool,
     pub gamma: GammaSettings,
     pub nofog: NoFogSettings,
     pub esp: EspSettings,
+    pub mob_esp: MobEspSettings,
     pub block_esp: BlockEspSettings,
+    pub chunk_borders: ChunkBordersSettings,
+    pub shulker_view: ShulkerViewSettings,
+    pub better_tooltips: BetterTooltipsSettings,
     pub waypoints: WaypointSettings,
     pub elytra: ElytraSettings,
     pub newchunks: NewChunksSettings,
@@ -40,49 +52,60 @@ pub struct SuiteConfig {
 
 impl Default for SuiteConfig {
     fn default() -> Self {
-        Self {
+        let mut cfg = Self {
             chat_feedback: true,
-            safe_mode: false,
+            safe_mode: true,
+            smooth_mono_font: true,
             freecam: freecam::Settings::new(true, freecam::DEFAULT_SPEED),
+            zoom: ZoomSettings::default(),
             autofish: autofish::Settings::default(),
+            autoclicker: AutoClickerSettings::default(),
             xray: xray::Settings::default(),
-            bridging_enabled: true,
+            bridging_enabled: false,
             gamma: GammaSettings::default(),
             nofog: NoFogSettings::default(),
             esp: EspSettings::default(),
+            mob_esp: MobEspSettings::default(),
             block_esp: BlockEspSettings::default(),
+            chunk_borders: ChunkBordersSettings::default(),
+            shulker_view: ShulkerViewSettings::default(),
+            better_tooltips: BetterTooltipsSettings::default(),
             waypoints: WaypointSettings::default(),
             elytra: ElytraSettings::default(),
             newchunks: NewChunksSettings::default(),
             boatfly: BoatFlySettings::default(),
             timer: TimerSettings::default(),
             scaffold: ScaffoldSettings::default(),
-        }
+        };
+        cfg.enforce_safe_mode();
+        cfg
     }
 }
 
 impl SuiteConfig {
     /// When Safe Mode is active, disables all non-render features (Movement & Interaction)
-    /// while leaving pure render tweaks (including Freecam) untouched.
+    /// while leaving pure render tweaks (including Freecam, Zoom, ESPs, Chunk Borders, Tooltips) untouched.
     pub fn enforce_safe_mode(&mut self) {
         if self.safe_mode {
             self.timer.enabled = false;
             self.scaffold.enabled = false;
             self.boatfly.enabled = false;
             self.autofish.enabled = false;
+            self.autoclicker.enabled = false;
             self.bridging_enabled = false;
         }
     }
 
     /// Serializes the full suite configuration to a clean, human-editable TOML document.
     pub fn to_toml(&self) -> String {
-        let mut out = String::with_capacity(3072);
+        let mut out = String::with_capacity(4096);
         out.push_str("# Souvenir configuration\n");
         out.push_str("# Saved automatically in <game_folder>/config/souvenir.toml\n\n");
 
         out.push_str("[general]\n");
         out.push_str(&format!("chat_feedback = {}\n", self.chat_feedback));
-        out.push_str(&format!("safe_mode = {}\n\n", self.safe_mode));
+        out.push_str(&format!("safe_mode = {}\n", self.safe_mode));
+        out.push_str(&format!("smooth_mono_font = {}\n\n", self.smooth_mono_font));
 
         out.push_str("[freecam]\n");
         out.push_str(&format!("noclip = {}\n", self.freecam.noclip));
@@ -324,7 +347,126 @@ impl SuiteConfig {
         out.push_str(&format!("tower = {}\n", self.scaffold.tower));
         out.push_str(&format!("keep_y = {}\n", self.scaffold.keep_y));
         out.push_str(&format!("swing_hand = {}\n", self.scaffold.swing_hand));
-        out.push_str(&format!("place_delay = {}\n", self.scaffold.place_delay));
+        out.push_str(&format!("place_delay = {}\n\n", self.scaffold.place_delay));
+
+        out.push_str("[zoom]\n");
+        out.push_str(&format!("enabled = {}\n", self.zoom.enabled));
+        out.push_str(&format!("factor = {:.2}\n", self.zoom.factor));
+        out.push_str(&format!("smooth = {}\n", self.zoom.smooth));
+        out.push_str(&format!("scroll_zoom = {}\n", self.zoom.scroll_zoom));
+        out.push_str(&format!("toggle_mode = {}\n", self.zoom.toggle_mode));
+        out.push_str(&format!(
+            "scale_sensitivity = {}\n\n",
+            self.zoom.scale_sensitivity
+        ));
+
+        out.push_str("[auto_clicker]\n");
+        out.push_str(&format!("enabled = {}\n", self.autoclicker.enabled));
+        out.push_str(&format!("left_click = {}\n", self.autoclicker.left_click));
+        out.push_str(&format!("right_click = {}\n", self.autoclicker.right_click));
+        out.push_str(&format!("hold_only = {}\n", self.autoclicker.hold_only));
+        out.push_str(&format!(
+            "weapon_cooldown = {}\n",
+            self.autoclicker.weapon_cooldown
+        ));
+        out.push_str(&format!("min_cps = {:.1}\n", self.autoclicker.min_cps));
+        out.push_str(&format!("max_cps = {:.1}\n\n", self.autoclicker.max_cps));
+
+        out.push_str("[mob_esp]\n");
+        out.push_str(&format!("enabled = {}\n", self.mob_esp.enabled));
+        out.push_str(&format!("hostile = {}\n", self.mob_esp.show_hostile));
+        out.push_str(&format!("passive = {}\n", self.mob_esp.show_passive));
+        out.push_str(&format!("bosses = {}\n", self.mob_esp.show_bosses));
+        out.push_str(&format!("items = {}\n", self.mob_esp.show_items));
+        out.push_str(&format!("outline = {}\n", self.mob_esp.show_outline));
+        out.push_str(&format!("box = {}\n", self.mob_esp.show_box));
+        out.push_str(&format!("fill = {}\n", self.mob_esp.show_fill));
+        out.push_str(&format!("tracers = {}\n", self.mob_esp.show_tracers));
+        out.push_str(&format!("through_walls = {}\n", self.mob_esp.through_walls));
+        out.push_str(&format!("range = {:.1}\n", self.mob_esp.range));
+        out.push_str(&format!("line_width = {:.2}\n", self.mob_esp.line_width));
+        out.push_str(&format!("fill_alpha = {:.2}\n", self.mob_esp.fill_alpha));
+        out.push_str(&format!(
+            "hostile_color = \"#{:06X}\"\n",
+            self.mob_esp.hostile_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "passive_color = \"#{:06X}\"\n",
+            self.mob_esp.passive_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "boss_color = \"#{:06X}\"\n",
+            self.mob_esp.boss_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "item_color = \"#{:06X}\"\n\n",
+            self.mob_esp.item_color & 0x00FF_FFFF
+        ));
+
+        out.push_str("[chunk_borders]\n");
+        out.push_str(&format!("enabled = {}\n", self.chunk_borders.enabled));
+        out.push_str(&format!("radius = {}\n", self.chunk_borders.radius));
+        out.push_str(&format!(
+            "sections = {}\n",
+            self.chunk_borders.show_sections
+        ));
+        out.push_str(&format!("subgrid = {}\n", self.chunk_borders.show_subgrid));
+        out.push_str(&format!(
+            "through_walls = {}\n",
+            self.chunk_borders.through_walls
+        ));
+        out.push_str(&format!(
+            "line_width = {:.2}\n",
+            self.chunk_borders.line_width
+        ));
+        out.push_str(&format!(
+            "corner_color = \"#{:06X}\"\n",
+            self.chunk_borders.corner_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "border_color = \"#{:06X}\"\n",
+            self.chunk_borders.border_color & 0x00FF_FFFF
+        ));
+        out.push_str(&format!(
+            "subgrid_color = \"#{:06X}\"\n\n",
+            self.chunk_borders.subgrid_color & 0x00FF_FFFF
+        ));
+
+        out.push_str("[shulker_view]\n");
+        out.push_str(&format!("enabled = {}\n", self.shulker_view.enabled));
+        out.push_str(&format!("show_empty = {}\n", self.shulker_view.show_empty));
+        out.push_str(&format!(
+            "decorations = {}\n",
+            self.shulker_view.show_decorations
+        ));
+        out.push_str(&format!(
+            "color_tint = {}\n\n",
+            self.shulker_view.color_tint
+        ));
+
+        out.push_str("[better_tooltips]\n");
+        out.push_str(&format!("enabled = {}\n", self.better_tooltips.enabled));
+        out.push_str(&format!(
+            "durability = {}\n",
+            self.better_tooltips.show_durability
+        ));
+        out.push_str(&format!("food = {}\n", self.better_tooltips.show_food));
+        out.push_str(&format!(
+            "burn_time = {}\n",
+            self.better_tooltips.show_burn_time
+        ));
+        out.push_str(&format!(
+            "compost = {}\n",
+            self.better_tooltips.show_compost
+        ));
+        out.push_str(&format!(
+            "repair_cost = {}\n",
+            self.better_tooltips.show_repair_cost
+        ));
+        out.push_str(&format!(
+            "stack_info = {}\n",
+            self.better_tooltips.show_stack_info
+        ));
         out
     }
 
@@ -362,6 +504,11 @@ impl SuiteConfig {
                 ("general", "safe_mode") => {
                     if let Some(b) = parse_bool(val) {
                         cfg.safe_mode = b;
+                    }
+                }
+                ("general", "smooth_mono_font") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.smooth_mono_font = b;
                     }
                 }
                 ("freecam", "noclip") => {
@@ -1005,6 +1152,262 @@ impl SuiteConfig {
                         cfg.waypoints.default_color = c;
                     }
                 }
+                ("zoom", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.zoom.enabled = b;
+                    }
+                }
+                ("zoom", "factor") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.zoom.factor = ZoomSettings::clamp_factor(v);
+                    }
+                }
+                ("zoom", "smooth") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.zoom.smooth = b;
+                    }
+                }
+                ("zoom", "scroll_zoom") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.zoom.scroll_zoom = b;
+                    }
+                }
+                ("zoom", "toggle_mode") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.zoom.toggle_mode = b;
+                    }
+                }
+                ("zoom", "scale_sensitivity") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.zoom.scale_sensitivity = b;
+                    }
+                }
+                ("auto_clicker", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.autoclicker.enabled = b;
+                    }
+                }
+                ("auto_clicker", "left_click") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.autoclicker.left_click = b;
+                    }
+                }
+                ("auto_clicker", "right_click") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.autoclicker.right_click = b;
+                    }
+                }
+                ("auto_clicker", "hold_only") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.autoclicker.hold_only = b;
+                    }
+                }
+                ("auto_clicker", "weapon_cooldown") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.autoclicker.weapon_cooldown = b;
+                    }
+                }
+                ("auto_clicker", "min_cps") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.autoclicker.min_cps = AutoClickerSettings::clamp_cps(
+                            v,
+                            crate::autoclicker::AUTOCLICK_DEFAULT_MIN_CPS,
+                        );
+                    }
+                }
+                ("auto_clicker", "max_cps") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.autoclicker.max_cps = AutoClickerSettings::clamp_cps(
+                            v,
+                            crate::autoclicker::AUTOCLICK_DEFAULT_MAX_CPS,
+                        );
+                    }
+                }
+                ("mob_esp", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.mob_esp.enabled = b;
+                    }
+                }
+                ("mob_esp", "hostile") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.mob_esp.show_hostile = b;
+                    }
+                }
+                ("mob_esp", "passive") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.mob_esp.show_passive = b;
+                    }
+                }
+                ("mob_esp", "bosses") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.mob_esp.show_bosses = b;
+                    }
+                }
+                ("mob_esp", "items") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.mob_esp.show_items = b;
+                    }
+                }
+                ("mob_esp", "outline") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.mob_esp.show_outline = b;
+                    }
+                }
+                ("mob_esp", "box") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.mob_esp.show_box = b;
+                    }
+                }
+                ("mob_esp", "fill") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.mob_esp.show_fill = b;
+                    }
+                }
+                ("mob_esp", "tracers") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.mob_esp.show_tracers = b;
+                    }
+                }
+                ("mob_esp", "through_walls") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.mob_esp.through_walls = b;
+                    }
+                }
+                ("mob_esp", "range") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.mob_esp.range = MobEspSettings::clamp_range(v);
+                    }
+                }
+                ("mob_esp", "line_width") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.mob_esp.line_width = MobEspSettings::clamp_line_width(v);
+                    }
+                }
+                ("mob_esp", "fill_alpha") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.mob_esp.fill_alpha = MobEspSettings::clamp_fill_alpha(v);
+                    }
+                }
+                ("mob_esp", "hostile_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.mob_esp.hostile_color = c;
+                    }
+                }
+                ("mob_esp", "passive_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.mob_esp.passive_color = c;
+                    }
+                }
+                ("mob_esp", "boss_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.mob_esp.boss_color = c;
+                    }
+                }
+                ("mob_esp", "item_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.mob_esp.item_color = c;
+                    }
+                }
+                ("chunk_borders", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.chunk_borders.enabled = b;
+                    }
+                }
+                ("chunk_borders", "radius") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.chunk_borders.radius = ChunkBordersSettings::clamp_radius(v);
+                    }
+                }
+                ("chunk_borders", "sections") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.chunk_borders.show_sections = b;
+                    }
+                }
+                ("chunk_borders", "subgrid") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.chunk_borders.show_subgrid = b;
+                    }
+                }
+                ("chunk_borders", "through_walls") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.chunk_borders.through_walls = b;
+                    }
+                }
+                ("chunk_borders", "line_width") => {
+                    if let Some(v) = parse_f64(val) {
+                        cfg.chunk_borders.line_width = ChunkBordersSettings::clamp_line_width(v);
+                    }
+                }
+                ("chunk_borders", "corner_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.chunk_borders.corner_color = c;
+                    }
+                }
+                ("chunk_borders", "border_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.chunk_borders.border_color = c;
+                    }
+                }
+                ("chunk_borders", "subgrid_color") => {
+                    if let Some(c) = parse_color(val) {
+                        cfg.chunk_borders.subgrid_color = c;
+                    }
+                }
+                ("shulker_view", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.shulker_view.enabled = b;
+                    }
+                }
+                ("shulker_view", "show_empty") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.shulker_view.show_empty = b;
+                    }
+                }
+                ("shulker_view", "decorations") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.shulker_view.show_decorations = b;
+                    }
+                }
+                ("shulker_view", "color_tint") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.shulker_view.color_tint = b;
+                    }
+                }
+                ("better_tooltips", "enabled") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.better_tooltips.enabled = b;
+                    }
+                }
+                ("better_tooltips", "durability") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.better_tooltips.show_durability = b;
+                    }
+                }
+                ("better_tooltips", "food") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.better_tooltips.show_food = b;
+                    }
+                }
+                ("better_tooltips", "burn_time") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.better_tooltips.show_burn_time = b;
+                    }
+                }
+                ("better_tooltips", "compost") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.better_tooltips.show_compost = b;
+                    }
+                }
+                ("better_tooltips", "repair_cost") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.better_tooltips.show_repair_cost = b;
+                    }
+                }
+                ("better_tooltips", "stack_info") => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.better_tooltips.show_stack_info = b;
+                    }
+                }
                 _ => {}
             }
         }
@@ -1071,9 +1474,42 @@ mod tests {
     #[test]
     fn round_trips_all_suite_settings_through_toml() {
         let mut cfg = SuiteConfig::default();
+        assert!(cfg.safe_mode, "Safe Mode must default to true");
+        cfg.safe_mode = false;
+        cfg.smooth_mono_font = false;
         cfg.chat_feedback = false;
         cfg.freecam.noclip = false;
         cfg.freecam.speed = 2.25;
+        cfg.zoom.enabled = false;
+        cfg.zoom.factor = 6.5;
+        cfg.zoom.smooth = false;
+        cfg.zoom.scroll_zoom = false;
+        cfg.zoom.toggle_mode = true;
+        cfg.zoom.scale_sensitivity = false;
+        cfg.autoclicker.enabled = true;
+        cfg.autoclicker.left_click = false;
+        cfg.autoclicker.right_click = true;
+        cfg.autoclicker.hold_only = false;
+        cfg.autoclicker.weapon_cooldown = false;
+        cfg.autoclicker.min_cps = 6.0;
+        cfg.autoclicker.max_cps = 14.5;
+        cfg.mob_esp.enabled = true;
+        cfg.mob_esp.show_passive = true;
+        cfg.mob_esp.show_items = true;
+        cfg.mob_esp.range = 160.0;
+        cfg.mob_esp.boss_color = 0x0012_3456;
+        cfg.chunk_borders.enabled = true;
+        cfg.chunk_borders.radius = 2;
+        cfg.chunk_borders.show_sections = false;
+        cfg.chunk_borders.through_walls = true;
+        cfg.chunk_borders.corner_color = 0x00AA_BBCC;
+        cfg.shulker_view.enabled = false;
+        cfg.shulker_view.show_empty = true;
+        cfg.shulker_view.show_decorations = false;
+        cfg.shulker_view.color_tint = false;
+        cfg.better_tooltips.enabled = false;
+        cfg.better_tooltips.show_food = false;
+        cfg.better_tooltips.show_burn_time = false;
         cfg.autofish.enabled = false;
         cfg.autofish.recast = false;
         cfg.autofish.reel_delay = 9;
@@ -1179,6 +1615,9 @@ mod tests {
     #[test]
     fn clamps_out_of_range_and_ignores_legacy_or_garbage_lines() {
         let input = r##"
+            [general]
+            safe_mode = false
+
             # Legacy and malformed entries should not break parsing
             [xray]
             enabled = true
@@ -1279,6 +1718,7 @@ mod tests {
         cfg.scaffold.enabled = true;
         cfg.boatfly.enabled = true;
         cfg.autofish.enabled = true;
+        cfg.autoclicker.enabled = true;
         cfg.bridging_enabled = true;
 
         let serialized = cfg.to_toml();
@@ -1298,6 +1738,7 @@ mod tests {
         assert!(!parsed.scaffold.enabled);
         assert!(!parsed.boatfly.enabled);
         assert!(!parsed.autofish.enabled);
+        assert!(!parsed.autoclicker.enabled);
         assert!(!parsed.bridging_enabled);
     }
 }

@@ -21,6 +21,10 @@ pub const KEY_BLOCK_ESP: &str = "block_esp_toggle";
 pub const KEY_WAYPOINTS: &str = "waypoints_toggle";
 pub const KEY_WAYPOINT_ADD: &str = "waypoint_add";
 pub const KEY_SAFE_MODE: &str = "safe_mode_toggle";
+pub const KEY_ZOOM: &str = "zoom";
+pub const KEY_AUTOCLICKER: &str = "autoclicker_toggle";
+pub const KEY_MOB_ESP: &str = "mob_esp_toggle";
+pub const KEY_CHUNK_BORDERS: &str = "chunk_borders_toggle";
 
 pub const DEFAULT_KEY_MENU: &str = "key.keyboard.right.shift";
 pub const DEFAULT_KEY_FREECAM: &str = "key.keyboard.left.super";
@@ -39,9 +43,13 @@ pub const DEFAULT_KEY_BLOCK_ESP: &str = "key.keyboard.unknown";  //"key.keyboard
 pub const DEFAULT_KEY_WAYPOINTS: &str = "key.keyboard.unknown";  //"key.keyboard.m";
 pub const DEFAULT_KEY_WAYPOINT_ADD: &str = "key.keyboard.p";
 pub const DEFAULT_KEY_SAFE_MODE: &str = "key.keyboard.unknown";
+pub const DEFAULT_KEY_ZOOM: &str = "key.keyboard.c";
+pub const DEFAULT_KEY_AUTOCLICKER: &str = "key.keyboard.unknown";
+pub const DEFAULT_KEY_MOB_ESP: &str = "key.keyboard.unknown";
+pub const DEFAULT_KEY_CHUNK_BORDERS: &str = "key.keyboard.unknown";
 
 /// All souvenir key mappings as `(mapping_id, default_key_code)` pairs.
-pub const ALL_DEFAULTS: [(&str, &str); 17] = [
+pub const ALL_DEFAULTS: [(&str, &str); 21] = [
     (KEY_MENU, DEFAULT_KEY_MENU),
     (KEY_FREECAM, DEFAULT_KEY_FREECAM),
     (KEY_AUTOFISH, DEFAULT_KEY_AUTOFISH),
@@ -59,6 +67,10 @@ pub const ALL_DEFAULTS: [(&str, &str); 17] = [
     (KEY_WAYPOINTS, DEFAULT_KEY_WAYPOINTS),
     (KEY_WAYPOINT_ADD, DEFAULT_KEY_WAYPOINT_ADD),
     (KEY_SAFE_MODE, DEFAULT_KEY_SAFE_MODE),
+    (KEY_ZOOM, DEFAULT_KEY_ZOOM),
+    (KEY_AUTOCLICKER, DEFAULT_KEY_AUTOCLICKER),
+    (KEY_MOB_ESP, DEFAULT_KEY_MOB_ESP),
+    (KEY_CHUNK_BORDERS, DEFAULT_KEY_CHUNK_BORDERS),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +121,10 @@ pub struct SuiteKeybinds {
     pub waypoints: KeyBinding,
     pub waypoint_add: KeyBinding,
     pub safe_mode: KeyBinding,
+    pub zoom: KeyBinding,
+    pub autoclicker: KeyBinding,
+    pub mob_esp: KeyBinding,
+    pub chunk_borders: KeyBinding,
 }
 
 impl Default for SuiteKeybinds {
@@ -131,6 +147,10 @@ impl Default for SuiteKeybinds {
             waypoints: KeyBinding::new(DEFAULT_KEY_WAYPOINTS, 0),
             waypoint_add: KeyBinding::new(DEFAULT_KEY_WAYPOINT_ADD, 0),
             safe_mode: KeyBinding::new(DEFAULT_KEY_SAFE_MODE, 0),
+            zoom: KeyBinding::new(DEFAULT_KEY_ZOOM, 0),
+            autoclicker: KeyBinding::new(DEFAULT_KEY_AUTOCLICKER, 0),
+            mob_esp: KeyBinding::new(DEFAULT_KEY_MOB_ESP, 0),
+            chunk_borders: KeyBinding::new(DEFAULT_KEY_CHUNK_BORDERS, 0),
         }
     }
 }
@@ -155,6 +175,10 @@ impl SuiteKeybinds {
             KEY_WAYPOINTS => &mut self.waypoints,
             KEY_WAYPOINT_ADD => &mut self.waypoint_add,
             KEY_SAFE_MODE => &mut self.safe_mode,
+            KEY_ZOOM => &mut self.zoom,
+            KEY_AUTOCLICKER => &mut self.autoclicker,
+            KEY_MOB_ESP => &mut self.mob_esp,
+            KEY_CHUNK_BORDERS => &mut self.chunk_borders,
             _ => return,
         };
         target.key = key;
@@ -163,6 +187,10 @@ impl SuiteKeybinds {
 
     pub fn matches_menu_key(&self, key: &str) -> bool {
         !self.menu.is_unbound() && self.menu.key == key
+    }
+
+    pub fn matches_zoom_key(&self, key: &str) -> bool {
+        !self.zoom.is_unbound() && self.zoom.key == key
     }
 }
 

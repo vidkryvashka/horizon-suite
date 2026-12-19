@@ -3,6 +3,9 @@
 //! Pure layout, hit-testing, interaction, and rendering via [`PanelCanvas`] so it can be
 //! thoroughly unit-tested without game state.
 
+use crate::autoclicker::{
+    AUTOCLICK_CPS_STEP, AUTOCLICK_MAX_CPS, AUTOCLICK_MIN_CPS,
+};
 use crate::autofish::{
     AFK_INTERVAL_STEP_SECS, MAX_AFK_INTERVAL_SECS, MAX_DURABILITY_LIMIT, MAX_RECAST_DELAY,
     MAX_REEL_DELAY, MIN_AFK_INTERVAL_SECS, MIN_DURABILITY_LIMIT, MIN_RECAST_DELAY, MIN_REEL_DELAY,
@@ -17,6 +20,10 @@ use crate::boatfly::{
     BOATFLY_MAX_V_SPEED, BOATFLY_MIN_GLIDE, BOATFLY_MIN_H_SPEED, BOATFLY_MIN_V_SPEED,
     BOATFLY_V_SPEED_STEP,
 };
+use crate::chunk_borders::{
+    CHUNK_BORDERS_LINE_WIDTH_STEP, CHUNK_BORDERS_MAX_LINE_WIDTH, CHUNK_BORDERS_MAX_RADIUS,
+    CHUNK_BORDERS_MIN_LINE_WIDTH, CHUNK_BORDERS_MIN_RADIUS,
+};
 use crate::config::{CONFIG_FILE_NAME, SuiteConfig};
 use crate::elytra::{
     ELYTRA_LINE_WIDTH_STEP, ELYTRA_MAX_LINE_WIDTH, ELYTRA_MAX_RANGE, ELYTRA_MIN_LINE_WIDTH,
@@ -24,6 +31,11 @@ use crate::elytra::{
 };
 use crate::freecam;
 use crate::keybinds::SuiteKeybinds;
+use crate::mob_esp::{
+    MOB_ESP_FILL_ALPHA_STEP, MOB_ESP_LINE_WIDTH_STEP, MOB_ESP_MAX_FILL_ALPHA,
+    MOB_ESP_MAX_LINE_WIDTH, MOB_ESP_MAX_RANGE, MOB_ESP_MIN_FILL_ALPHA, MOB_ESP_MIN_LINE_WIDTH,
+    MOB_ESP_MIN_RANGE, MOB_ESP_RANGE_STEP,
+};
 use crate::newchunks::{
     NEWCHUNKS_FILL_ALPHA_STEP, NEWCHUNKS_LINE_WIDTH_STEP, NEWCHUNKS_MAX_FILL_ALPHA,
     NEWCHUNKS_MAX_LINE_WIDTH, NEWCHUNKS_MAX_RANGE, NEWCHUNKS_MAX_Y, NEWCHUNKS_MIN_FILL_ALPHA,
@@ -43,8 +55,9 @@ use crate::waypoints::{
     MIN_LINE_WIDTH as WP_MIN_LINE_WIDTH, MIN_MAX_DISTANCE as WP_MIN_DISTANCE, PanelWaypointEntry,
     WAYPOINTS_FILE,
 };
+use crate::zoom::{ZOOM_FACTOR_STEP, ZOOM_MAX_FACTOR, ZOOM_MIN_FACTOR};
 
-pub const SUITE_VERSION: &str = "1.8.0";
+pub const SUITE_VERSION: &str = "1.9.0";
 
 // Palette (ARGB) — Meteor / SalHack inspired dark glass with crisp category accents
 const BACKDROP_DIM: u32 = 0x5200_0000;
@@ -200,11 +213,16 @@ impl TabCategory {
                 PlateEntry::Module(Tab::Gamma),
                 PlateEntry::Module(Tab::NoFog),
                 PlateEntry::Module(Tab::Esp),
+                PlateEntry::Module(Tab::MobEsp),
                 PlateEntry::Module(Tab::BlockEsp),
+                PlateEntry::Module(Tab::ChunkBorders),
                 PlateEntry::Module(Tab::Waypoints),
                 PlateEntry::Module(Tab::Elytra),
                 PlateEntry::Module(Tab::NewChunks),
                 PlateEntry::Module(Tab::Freecam),
+                PlateEntry::Module(Tab::Zoom),
+                PlateEntry::Module(Tab::ShulkerView),
+                PlateEntry::Module(Tab::BetterTooltips),
             ],
             TabCategory::Movement => &[
                 PlateEntry::Module(Tab::Timer),
@@ -212,11 +230,13 @@ impl TabCategory {
                 PlateEntry::Module(Tab::BoatFly),
             ],
             TabCategory::Interaction => &[
+                PlateEntry::Module(Tab::AutoClicker),
                 PlateEntry::Module(Tab::AutoFish),
                 PlateEntry::Module(Tab::Bridging),
             ],
             TabCategory::General => &[
                 PlateEntry::SafeMode,
+                PlateEntry::SmoothMonoFont,
                 PlateEntry::ChatFeedback,
                 PlateEntry::OpenClientInfo,
             ],
@@ -228,6 +248,7 @@ impl TabCategory {
 enum PlateEntry {
     Module(Tab),
     SafeMode,
+    SmoothMonoFont,
     ChatFeedback,
     OpenClientInfo,
 }
@@ -235,41 +256,53 @@ enum PlateEntry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     General,
-    // Render modules (includes Freecam)
+    // Render modules (includes Freecam, Zoom, Mob ESP, Chunk Borders, Shulker View, Better Tooltips)
     XRay,
     Gamma,
     NoFog,
     Esp,
+    MobEsp,
     BlockEsp,
+    ChunkBorders,
     Waypoints,
     Elytra,
     NewChunks,
     Freecam,
+    Zoom,
+    ShulkerView,
+    BetterTooltips,
     // Movement modules
     Timer,
     Scaffold,
     BoatFly,
     // Interaction modules
+    AutoClicker,
     AutoFish,
     Bridging,
 }
 
 impl Tab {
     #[cfg(test)]
-    pub const ALL: [Tab; 15] = [
+    pub const ALL: [Tab; 21] = [
         Tab::General,
         Tab::XRay,
         Tab::Gamma,
         Tab::NoFog,
         Tab::Esp,
+        Tab::MobEsp,
         Tab::BlockEsp,
+        Tab::ChunkBorders,
         Tab::Waypoints,
         Tab::Elytra,
         Tab::NewChunks,
         Tab::Freecam,
+        Tab::Zoom,
+        Tab::ShulkerView,
+        Tab::BetterTooltips,
         Tab::Timer,
         Tab::Scaffold,
         Tab::BoatFly,
+        Tab::AutoClicker,
         Tab::AutoFish,
         Tab::Bridging,
     ];
@@ -281,13 +314,18 @@ impl Tab {
             | Tab::Gamma
             | Tab::NoFog
             | Tab::Esp
+            | Tab::MobEsp
             | Tab::BlockEsp
+            | Tab::ChunkBorders
             | Tab::Waypoints
             | Tab::Elytra
             | Tab::NewChunks
-            | Tab::Freecam => TabCategory::Render,
+            | Tab::Freecam
+            | Tab::Zoom
+            | Tab::ShulkerView
+            | Tab::BetterTooltips => TabCategory::Render,
             Tab::Timer | Tab::Scaffold | Tab::BoatFly => TabCategory::Movement,
-            Tab::AutoFish | Tab::Bridging => TabCategory::Interaction,
+            Tab::AutoClicker | Tab::AutoFish | Tab::Bridging => TabCategory::Interaction,
         }
     }
 
@@ -302,14 +340,20 @@ impl Tab {
             Tab::Gamma => "Gamma",
             Tab::NoFog => "NoFog",
             Tab::Esp => "Player ESP",
+            Tab::MobEsp => "Mob ESP",
             Tab::BlockEsp => "Block ESP",
+            Tab::ChunkBorders => "Chunk Borders",
             Tab::Waypoints => "Waypoints",
             Tab::Elytra => "Elytra Finder",
             Tab::NewChunks => "NewChunks",
             Tab::Freecam => "Freecam",
+            Tab::Zoom => "Zoom",
+            Tab::ShulkerView => "Shulker View",
+            Tab::BetterTooltips => "Better Tooltips",
             Tab::Timer => "Timer",
             Tab::Scaffold => "Scaffold",
             Tab::BoatFly => "Boat Fly",
+            Tab::AutoClicker => "AutoClicker",
             Tab::AutoFish => "AutoFish",
             Tab::Bridging => "Bridging",
         }
@@ -317,19 +361,23 @@ impl Tab {
 
     pub fn hotkey_badge(self, kb: &SuiteKeybinds) -> Option<String> {
         let badge = match self {
-            Tab::General => return None,
+            Tab::General | Tab::ShulkerView | Tab::BetterTooltips => return None,
             Tab::XRay => kb.xray.badge(),
             Tab::Gamma => kb.gamma.badge(),
             Tab::NoFog => kb.nofog.badge(),
             Tab::Esp => kb.esp.badge(),
+            Tab::MobEsp => kb.mob_esp.badge(),
             Tab::BlockEsp => kb.block_esp.badge(),
+            Tab::ChunkBorders => kb.chunk_borders.badge(),
             Tab::Waypoints => kb.waypoints.badge(),
             Tab::Elytra => kb.elytra.badge(),
             Tab::NewChunks => kb.newchunks.badge(),
             Tab::Freecam => kb.freecam.badge(),
+            Tab::Zoom => kb.zoom.badge(),
             Tab::Timer => kb.timer.badge(),
             Tab::Scaffold => kb.scaffold.badge(),
             Tab::BoatFly => kb.boatfly.badge(),
+            Tab::AutoClicker => kb.autoclicker.badge(),
             Tab::AutoFish => kb.autofish.badge(),
             Tab::Bridging => kb.bridging.badge(),
         };
@@ -338,19 +386,25 @@ impl Tab {
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Tab::General => "Safe Mode, preferences, live keybinds & file locations",
+            Tab::General => "Safe Mode, GUI font, live keybinds & file locations",
             Tab::XRay => "Fast chunk-mesher ore & block filters (LOD-free)",
             Tab::Gamma => "Fullbright & brightness boost (works on all servers)",
             Tab::NoFog => "Independent fog removal by environment type",
             Tab::Esp => "Glowing player outlines, self view, optional boxes & tracers",
+            Tab::MobEsp => "Glowing outlines, 3D boxes & tracers for bosses, hostiles, passives & items",
             Tab::BlockEsp => "3D highlights for spawners, chests, portals, sculk & rare blocks",
+            Tab::ChunkBorders => "F3+G style 3D chunk boundaries, section rings & sub-grid",
             Tab::Waypoints => "3D beacons, floating labels, Nether sync & coordinate backups",
             Tab::Elytra => "Long-range End Ship / Elytra / End City scanner & seed radar",
             Tab::NewChunks => "Highlight newly generated vs previously visited chunks",
             Tab::Freecam => "Detached client camera with mouse-wheel speed (render tweak)",
+            Tab::Zoom => "Smooth FOV zoom (default C), scroll-zoom & sensitivity scaling",
+            Tab::ShulkerView => "9x3 Shulker Box contents preview when hovering in inventory",
+            Tab::BetterTooltips => "Durability %, food/saturation, fuel time, compost & stack info",
             Tab::Timer => "Adjust client game tick speed multiplier (0.10x - 5.00x)",
             Tab::Scaffold => "Auto-place solid blocks beneath your feet while moving",
             Tab::BoatFly => "3D flight while riding a boat (WASD, Space up, Ctrl down)",
+            Tab::AutoClicker => "Configurable CPS left/right auto-clicker with 1.9+ cooldown sync",
             Tab::AutoFish => "Bite detection, auto-recast, rod protection & Anti-AFK",
             Tab::Bridging => "Client-side reach-around edge block placement",
         }
@@ -363,14 +417,20 @@ impl Tab {
             Tab::Gamma => Some(cfg.gamma.enabled),
             Tab::NoFog => Some(cfg.nofog.enabled),
             Tab::Esp => Some(cfg.esp.enabled),
+            Tab::MobEsp => Some(cfg.mob_esp.enabled),
             Tab::BlockEsp => Some(cfg.block_esp.enabled),
+            Tab::ChunkBorders => Some(cfg.chunk_borders.enabled),
             Tab::Waypoints => Some(cfg.waypoints.enabled),
             Tab::Elytra => Some(cfg.elytra.enabled),
             Tab::NewChunks => Some(cfg.newchunks.enabled),
             Tab::Freecam => Some(freecam_active),
+            Tab::Zoom => Some(cfg.zoom.enabled),
+            Tab::ShulkerView => Some(cfg.shulker_view.enabled),
+            Tab::BetterTooltips => Some(cfg.better_tooltips.enabled),
             Tab::Timer => Some(!cfg.safe_mode && cfg.timer.enabled),
             Tab::Scaffold => Some(!cfg.safe_mode && cfg.scaffold.enabled),
             Tab::BoatFly => Some(!cfg.safe_mode && cfg.boatfly.enabled),
+            Tab::AutoClicker => Some(!cfg.safe_mode && cfg.autoclicker.enabled),
             Tab::AutoFish => Some(!cfg.safe_mode && cfg.autofish.enabled),
             Tab::Bridging => Some(!cfg.safe_mode && cfg.bridging_enabled),
         }
@@ -383,14 +443,20 @@ impl Tab {
             Tab::Gamma => Some(ControlId::GammaEnabled),
             Tab::NoFog => Some(ControlId::NoFogEnabled),
             Tab::Esp => Some(ControlId::EspEnabled),
+            Tab::MobEsp => Some(ControlId::MobEspEnabled),
             Tab::BlockEsp => Some(ControlId::BlockEspEnabled),
+            Tab::ChunkBorders => Some(ControlId::ChunkBordersEnabled),
             Tab::Waypoints => Some(ControlId::WaypointsEnabled),
             Tab::Elytra => Some(ControlId::ElytraEnabled),
             Tab::NewChunks => Some(ControlId::NewChunksEnabled),
             Tab::Freecam => Some(ControlId::FreecamActive),
+            Tab::Zoom => Some(ControlId::ZoomEnabled),
+            Tab::ShulkerView => Some(ControlId::ShulkerViewEnabled),
+            Tab::BetterTooltips => Some(ControlId::BetterTooltipsEnabled),
             Tab::Timer => Some(ControlId::TimerEnabled),
             Tab::Scaffold => Some(ControlId::ScaffoldEnabled),
             Tab::BoatFly => Some(ControlId::BoatFlyEnabled),
+            Tab::AutoClicker => Some(ControlId::AutoClickerEnabled),
             Tab::AutoFish => Some(ControlId::AutoFishEnabled),
             Tab::Bridging => Some(ControlId::BridgingEnabled),
         }
@@ -401,6 +467,7 @@ impl Tab {
 pub enum ControlId {
     // Client / General
     SafeMode,
+    SmoothMonoFont,
     ChatFeedback,
     // Render: X-Ray (no gamma/fullbright!)
     XRayEnabled,
@@ -515,6 +582,54 @@ pub enum ControlId {
     FreecamActive,
     FreecamNoclip,
     FreecamSpeed,
+    // Render: Mob ESP
+    MobEspEnabled,
+    MobEspHostile,
+    MobEspPassive,
+    MobEspBosses,
+    MobEspItems,
+    MobEspOutline,
+    MobEspBox,
+    MobEspFill,
+    MobEspTracers,
+    MobEspThroughWalls,
+    MobEspRange,
+    MobEspLineWidth,
+    MobEspFillAlpha,
+    MobEspHostileColor,
+    MobEspPassiveColor,
+    MobEspBossColor,
+    MobEspItemColor,
+    // Render: Chunk Borders
+    ChunkBordersEnabled,
+    ChunkBordersRadius,
+    ChunkBordersSections,
+    ChunkBordersSubgrid,
+    ChunkBordersThroughWalls,
+    ChunkBordersLineWidth,
+    ChunkBordersCornerColor,
+    ChunkBordersBorderColor,
+    ChunkBordersSubgridColor,
+    // Render: Zoom
+    ZoomEnabled,
+    ZoomFactor,
+    ZoomSmooth,
+    ZoomScrollZoom,
+    ZoomToggleMode,
+    ZoomScaleSens,
+    // Render: Shulker View
+    ShulkerViewEnabled,
+    ShulkerViewShowEmpty,
+    ShulkerViewDecorations,
+    ShulkerViewColorTint,
+    // Render: Better Tooltips
+    BetterTooltipsEnabled,
+    BetterTooltipsDurability,
+    BetterTooltipsFood,
+    BetterTooltipsBurnTime,
+    BetterTooltipsCompost,
+    BetterTooltipsRepairCost,
+    BetterTooltipsStackInfo,
     // Movement: Timer
     TimerEnabled,
     TimerSpeed,
@@ -535,6 +650,14 @@ pub enum ControlId {
     BoatFlyLockYaw,
     BoatFlyAntiKick,
     BoatFlyCancelFall,
+    // Interaction: AutoClicker
+    AutoClickerEnabled,
+    AutoClickerLeft,
+    AutoClickerRight,
+    AutoClickerHoldOnly,
+    AutoClickerWeaponCooldown,
+    AutoClickerMinCps,
+    AutoClickerMaxCps,
     // Interaction: AutoFish
     AutoFishEnabled,
     AutoFishRecast,
@@ -556,6 +679,7 @@ impl ControlId {
             ControlId::TimerEnabled
                 | ControlId::ScaffoldEnabled
                 | ControlId::BoatFlyEnabled
+                | ControlId::AutoClickerEnabled
                 | ControlId::AutoFishEnabled
                 | ControlId::BridgingEnabled
         )
@@ -633,6 +757,8 @@ enum SliderFormat {
     Percent,
     Speed,
     YLevel,
+    Cps,
+    Chunks,
 }
 
 impl SliderFormat {
@@ -655,6 +781,15 @@ impl SliderFormat {
             SliderFormat::Percent => format!("{}%", (value * 100.0).round() as i32),
             SliderFormat::Speed => format!("{value:.2} b/t"),
             SliderFormat::YLevel => format!("Y = {}", value.round() as i32),
+            SliderFormat::Cps => format!("{value:.1} CPS"),
+            SliderFormat::Chunks => {
+                let c = value.round() as i32;
+                if c == 0 {
+                    "Current only".to_owned()
+                } else {
+                    format!("+/-{c} chunks")
+                }
+            }
         }
     }
 }
@@ -1570,6 +1705,10 @@ impl PanelState {
                                     "Safe Mode OFF"
                                 });
                             }
+                            PlateEntry::SmoothMonoFont => {
+                                cfg.smooth_mono_font = !cfg.smooth_mono_font;
+                                action.config_changed = true;
+                            }
                             PlateEntry::ChatFeedback => {
                                 cfg.chat_feedback = !cfg.chat_feedback;
                                 cfg.autofish.chat_feedback = cfg.chat_feedback;
@@ -1839,6 +1978,7 @@ fn entry_label(entry: PlateEntry) -> &'static str {
     match entry {
         PlateEntry::Module(tab) => tab.label(),
         PlateEntry::SafeMode => "Safe Mode",
+        PlateEntry::SmoothMonoFont => "Mono Font",
         PlateEntry::ChatFeedback => "Chat Feedback",
         PlateEntry::OpenClientInfo => "Keybinds & Info",
     }
@@ -1848,6 +1988,7 @@ fn entry_active(entry: PlateEntry, cfg: &SuiteConfig, freecam_active: bool) -> b
     match entry {
         PlateEntry::Module(tab) => tab.enabled_indicator(cfg, freecam_active).unwrap_or(false),
         PlateEntry::SafeMode => cfg.safe_mode,
+        PlateEntry::SmoothMonoFont => cfg.smooth_mono_font,
         PlateEntry::ChatFeedback => cfg.chat_feedback,
         PlateEntry::OpenClientInfo => false,
     }
@@ -1856,16 +1997,20 @@ fn entry_active(entry: PlateEntry, cfg: &SuiteConfig, freecam_active: bool) -> b
 fn entry_locked(entry: PlateEntry, safe_mode: bool) -> bool {
     match entry {
         PlateEntry::Module(tab) => tab.is_blocked_by_safe_mode(safe_mode),
-        PlateEntry::SafeMode | PlateEntry::ChatFeedback | PlateEntry::OpenClientInfo => false,
+        PlateEntry::SafeMode
+        | PlateEntry::SmoothMonoFont
+        | PlateEntry::ChatFeedback
+        | PlateEntry::OpenClientInfo => false,
     }
 }
 
 fn entry_settings_tab(entry: PlateEntry) -> Option<Tab> {
     match entry {
         PlateEntry::Module(tab) => Some(tab),
-        PlateEntry::OpenClientInfo | PlateEntry::SafeMode | PlateEntry::ChatFeedback => {
-            Some(Tab::General)
-        }
+        PlateEntry::OpenClientInfo
+        | PlateEntry::SafeMode
+        | PlateEntry::SmoothMonoFont
+        | PlateEntry::ChatFeedback => Some(Tab::General),
     }
 }
 
@@ -1876,7 +2021,7 @@ fn entry_hotkey_badge(entry: PlateEntry, kb: &SuiteKeybinds) -> Option<String> {
             let b = kb.safe_mode.badge();
             if b == "---" { None } else { Some(b) }
         }
-        PlateEntry::ChatFeedback | PlateEntry::OpenClientInfo => None,
+        PlateEntry::SmoothMonoFont | PlateEntry::ChatFeedback | PlateEntry::OpenClientInfo => None,
     }
 }
 
@@ -1912,6 +2057,12 @@ fn build_rows(
                 false,
             ),
             toggle_row(
+                ControlId::SmoothMonoFont,
+                "Smooth Monospace GUI Font",
+                cfg.smooth_mono_font,
+                false,
+            ),
+            toggle_row(
                 ControlId::ChatFeedback,
                 "Chat Toggle Messages",
                 cfg.chat_feedback,
@@ -1922,18 +2073,24 @@ fn build_rows(
                 value: kb.menu.full_name(),
             },
             RowKind::Info {
+                label: "Zoom Key",
+                value: kb.zoom.full_name(),
+            },
+            RowKind::Info {
                 label: "Safe Mode Key",
                 value: kb.safe_mode.full_name(),
             },
             RowKind::Info {
                 label: "Render Hotkeys",
                 value: format!(
-                    "{} / {} / {} / {} / {} / {} / {} / {} / {}",
+                    "{} / {} / {} / {} / {} / {} / {} / {} / {} / {} / {}",
                     kb.xray.badge(),
                     kb.gamma.badge(),
                     kb.nofog.badge(),
                     kb.esp.badge(),
+                    kb.mob_esp.badge(),
                     kb.block_esp.badge(),
+                    kb.chunk_borders.badge(),
                     kb.waypoints.badge(),
                     kb.elytra.badge(),
                     kb.newchunks.badge(),
@@ -1955,7 +2112,12 @@ fn build_rows(
             },
             RowKind::Info {
                 label: "Interaction Hotkeys",
-                value: format!("{} / {}", kb.autofish.badge(), kb.bridging.badge()),
+                value: format!(
+                    "{} / {} / {}",
+                    kb.autoclicker.badge(),
+                    kb.autofish.badge(),
+                    kb.bridging.badge(),
+                ),
             },
             RowKind::Info {
                 label: "Rebind Keys",
@@ -2712,6 +2874,343 @@ fn build_rows(
                 format: SliderFormat::Multiplier,
             },
         ],
+        Tab::MobEsp => vec![
+            toggle_row(
+                ControlId::MobEspEnabled,
+                format!("Enable Mob ESP [{}]", kb.mob_esp.badge()),
+                cfg.mob_esp.enabled,
+                safe,
+            ),
+            toggle_row(
+                ControlId::MobEspHostile,
+                "Hostile Mobs (Creepers, Zombies, etc.)",
+                cfg.mob_esp.show_hostile,
+                safe,
+            ),
+            toggle_row(
+                ControlId::MobEspBosses,
+                "Bosses (Warden, Wither, Dragon, Elder)",
+                cfg.mob_esp.show_bosses,
+                safe,
+            ),
+            toggle_row(
+                ControlId::MobEspPassive,
+                "Passive & Friendly Mobs (Villagers, Animals)",
+                cfg.mob_esp.show_passive,
+                safe,
+            ),
+            toggle_row(
+                ControlId::MobEspItems,
+                "Dropped Items / Loot",
+                cfg.mob_esp.show_items,
+                safe,
+            ),
+            toggle_row(
+                ControlId::MobEspOutline,
+                "Glowing Mob Outlines",
+                cfg.mob_esp.show_outline,
+                safe,
+            ),
+            toggle_row(
+                ControlId::MobEspBox,
+                "3D Bounding Boxes",
+                cfg.mob_esp.show_box,
+                safe,
+            ),
+            toggle_row(
+                ControlId::MobEspFill,
+                "Translucent Box Fill",
+                cfg.mob_esp.show_fill,
+                safe,
+            ),
+            toggle_row(
+                ControlId::MobEspTracers,
+                "Crosshair Tracers",
+                cfg.mob_esp.show_tracers,
+                safe,
+            ),
+            toggle_row(
+                ControlId::MobEspThroughWalls,
+                "Render Through Walls",
+                cfg.mob_esp.through_walls,
+                safe,
+            ),
+            RowKind::Slider {
+                id: ControlId::MobEspRange,
+                label: "Max Range",
+                min: MOB_ESP_MIN_RANGE,
+                max: MOB_ESP_MAX_RANGE,
+                step: MOB_ESP_RANGE_STEP,
+                value: cfg.mob_esp.range,
+                format: SliderFormat::Blocks,
+            },
+            RowKind::Slider {
+                id: ControlId::MobEspLineWidth,
+                label: "Line Width",
+                min: MOB_ESP_MIN_LINE_WIDTH,
+                max: MOB_ESP_MAX_LINE_WIDTH,
+                step: MOB_ESP_LINE_WIDTH_STEP,
+                value: f64::from(cfg.mob_esp.line_width),
+                format: SliderFormat::LineWidth,
+            },
+            RowKind::Slider {
+                id: ControlId::MobEspFillAlpha,
+                label: "Fill Opacity",
+                min: MOB_ESP_MIN_FILL_ALPHA,
+                max: MOB_ESP_MAX_FILL_ALPHA,
+                step: MOB_ESP_FILL_ALPHA_STEP,
+                value: f64::from(cfg.mob_esp.fill_alpha),
+                format: SliderFormat::Percent,
+            },
+            RowKind::Color {
+                id: ControlId::MobEspHostileColor,
+                label: "Hostile Mob Color",
+                rgb: cfg.mob_esp.hostile_color,
+            },
+            RowKind::Color {
+                id: ControlId::MobEspBossColor,
+                label: "Boss Mob Color",
+                rgb: cfg.mob_esp.boss_color,
+            },
+            RowKind::Color {
+                id: ControlId::MobEspPassiveColor,
+                label: "Passive Mob Color",
+                rgb: cfg.mob_esp.passive_color,
+            },
+            RowKind::Color {
+                id: ControlId::MobEspItemColor,
+                label: "Dropped Item Color",
+                rgb: cfg.mob_esp.item_color,
+            },
+        ],
+        Tab::ChunkBorders => vec![
+            toggle_row(
+                ControlId::ChunkBordersEnabled,
+                format!("Enable Chunk Borders [{}]", kb.chunk_borders.badge()),
+                cfg.chunk_borders.enabled,
+                safe,
+            ),
+            RowKind::Slider {
+                id: ControlId::ChunkBordersRadius,
+                label: "Neighbor Chunk Radius",
+                min: f64::from(CHUNK_BORDERS_MIN_RADIUS),
+                max: f64::from(CHUNK_BORDERS_MAX_RADIUS),
+                step: 1.0,
+                value: f64::from(cfg.chunk_borders.radius),
+                format: SliderFormat::Chunks,
+            },
+            toggle_row(
+                ControlId::ChunkBordersSections,
+                "16-Block Y Section Rings",
+                cfg.chunk_borders.show_sections,
+                safe,
+            ),
+            toggle_row(
+                ControlId::ChunkBordersSubgrid,
+                "4-Block Sub-Grid Lines",
+                cfg.chunk_borders.show_subgrid,
+                safe,
+            ),
+            toggle_row(
+                ControlId::ChunkBordersThroughWalls,
+                "See Through Terrain",
+                cfg.chunk_borders.through_walls,
+                safe,
+            ),
+            RowKind::Slider {
+                id: ControlId::ChunkBordersLineWidth,
+                label: "Line Width",
+                min: CHUNK_BORDERS_MIN_LINE_WIDTH,
+                max: CHUNK_BORDERS_MAX_LINE_WIDTH,
+                step: CHUNK_BORDERS_LINE_WIDTH_STEP,
+                value: f64::from(cfg.chunk_borders.line_width),
+                format: SliderFormat::LineWidth,
+            },
+            RowKind::Color {
+                id: ControlId::ChunkBordersCornerColor,
+                label: "Chunk Corner Pillar Color",
+                rgb: cfg.chunk_borders.corner_color,
+            },
+            RowKind::Color {
+                id: ControlId::ChunkBordersBorderColor,
+                label: "Section & Neighbor Color",
+                rgb: cfg.chunk_borders.border_color,
+            },
+            RowKind::Color {
+                id: ControlId::ChunkBordersSubgridColor,
+                label: "Sub-Grid Line Color",
+                rgb: cfg.chunk_borders.subgrid_color,
+            },
+        ],
+        Tab::Zoom => vec![
+            toggle_row(
+                ControlId::ZoomEnabled,
+                format!("Enable Zoom [{}]", kb.zoom.badge()),
+                cfg.zoom.enabled,
+                safe,
+            ),
+            RowKind::Slider {
+                id: ControlId::ZoomFactor,
+                label: "Zoom Magnification",
+                min: ZOOM_MIN_FACTOR,
+                max: ZOOM_MAX_FACTOR,
+                step: ZOOM_FACTOR_STEP,
+                value: cfg.zoom.factor,
+                format: SliderFormat::Multiplier,
+            },
+            toggle_row(
+                ControlId::ZoomSmooth,
+                "Smooth FOV Interpolation",
+                cfg.zoom.smooth,
+                safe,
+            ),
+            toggle_row(
+                ControlId::ZoomScrollZoom,
+                "Scroll Wheel Zoom Adjust",
+                cfg.zoom.scroll_zoom,
+                safe,
+            ),
+            toggle_row(
+                ControlId::ZoomToggleMode,
+                "Toggle Mode (Off = Hold Key)",
+                cfg.zoom.toggle_mode,
+                safe,
+            ),
+            toggle_row(
+                ControlId::ZoomScaleSens,
+                "Scale Mouse Sensitivity",
+                cfg.zoom.scale_sensitivity,
+                safe,
+            ),
+            RowKind::Info {
+                label: "Bound Key",
+                value: kb.zoom.full_name(),
+            },
+        ],
+        Tab::ShulkerView => vec![
+            toggle_row(
+                ControlId::ShulkerViewEnabled,
+                "Enable Shulker View Preview",
+                cfg.shulker_view.enabled,
+                safe,
+            ),
+            toggle_row(
+                ControlId::ShulkerViewShowEmpty,
+                "Preview Empty Shulker Boxes",
+                cfg.shulker_view.show_empty,
+                safe,
+            ),
+            toggle_row(
+                ControlId::ShulkerViewDecorations,
+                "Show Item Counts & Durability Bars",
+                cfg.shulker_view.show_decorations,
+                safe,
+            ),
+            toggle_row(
+                ControlId::ShulkerViewColorTint,
+                "Tint Accent With Shulker Color",
+                cfg.shulker_view.color_tint,
+                safe,
+            ),
+            RowKind::Info {
+                label: "Usage",
+                value: "Hover any Shulker Box in inventory".to_owned(),
+            },
+        ],
+        Tab::BetterTooltips => vec![
+            toggle_row(
+                ControlId::BetterTooltipsEnabled,
+                "Enable Better Item Tooltips",
+                cfg.better_tooltips.enabled,
+                safe,
+            ),
+            toggle_row(
+                ControlId::BetterTooltipsDurability,
+                "Exact Durability & % (Color Coded)",
+                cfg.better_tooltips.show_durability,
+                safe,
+            ),
+            toggle_row(
+                ControlId::BetterTooltipsFood,
+                "Food Hunger & Saturation Values",
+                cfg.better_tooltips.show_food,
+                safe,
+            ),
+            toggle_row(
+                ControlId::BetterTooltipsBurnTime,
+                "Furnace Fuel Burn Time & Items",
+                cfg.better_tooltips.show_burn_time,
+                safe,
+            ),
+            toggle_row(
+                ControlId::BetterTooltipsCompost,
+                "Composter Fill Chance %",
+                cfg.better_tooltips.show_compost,
+                safe,
+            ),
+            toggle_row(
+                ControlId::BetterTooltipsRepairCost,
+                "Anvil Prior Work Repair Cost",
+                cfg.better_tooltips.show_repair_cost,
+                safe,
+            ),
+            toggle_row(
+                ControlId::BetterTooltipsStackInfo,
+                "Max Stack Size, Item ID & Contents",
+                cfg.better_tooltips.show_stack_info,
+                safe,
+            ),
+        ],
+        Tab::AutoClicker => vec![
+            toggle_row(
+                ControlId::AutoClickerEnabled,
+                format!("Enable AutoClicker [{}]", kb.autoclicker.badge()),
+                cfg.autoclicker.enabled,
+                safe,
+            ),
+            toggle_row(
+                ControlId::AutoClickerLeft,
+                "Auto Attack (Left Click)",
+                cfg.autoclicker.left_click,
+                safe,
+            ),
+            toggle_row(
+                ControlId::AutoClickerRight,
+                "Auto Use / Place (Right Click)",
+                cfg.autoclicker.right_click,
+                safe,
+            ),
+            toggle_row(
+                ControlId::AutoClickerHoldOnly,
+                "Only Click While Button Held",
+                cfg.autoclicker.hold_only,
+                safe,
+            ),
+            toggle_row(
+                ControlId::AutoClickerWeaponCooldown,
+                "Sync Attack to 1.9+ Weapon Cooldown",
+                cfg.autoclicker.weapon_cooldown,
+                safe,
+            ),
+            RowKind::Slider {
+                id: ControlId::AutoClickerMinCps,
+                label: "Min CPS",
+                min: AUTOCLICK_MIN_CPS,
+                max: AUTOCLICK_MAX_CPS,
+                step: AUTOCLICK_CPS_STEP,
+                value: cfg.autoclicker.min_cps,
+                format: SliderFormat::Cps,
+            },
+            RowKind::Slider {
+                id: ControlId::AutoClickerMaxCps,
+                label: "Max CPS",
+                min: AUTOCLICK_MIN_CPS,
+                max: AUTOCLICK_MAX_CPS,
+                step: AUTOCLICK_CPS_STEP,
+                value: cfg.autoclicker.max_cps,
+                format: SliderFormat::Cps,
+            },
+        ],
         Tab::Timer => vec![
             toggle_row(
                 ControlId::TimerEnabled,
@@ -3219,11 +3718,89 @@ fn toggle_control(cfg: &mut SuiteConfig, id: ControlId) -> bool {
             cfg.safe_mode = !cfg.safe_mode;
             cfg.enforce_safe_mode();
         }
+        ControlId::SmoothMonoFont => {
+            cfg.smooth_mono_font = !cfg.smooth_mono_font;
+        }
         ControlId::ChatFeedback => {
             cfg.chat_feedback = !cfg.chat_feedback;
             cfg.autofish.chat_feedback = cfg.chat_feedback;
         }
         ControlId::FreecamNoclip => cfg.freecam.noclip = !cfg.freecam.noclip,
+        ControlId::MobEspEnabled => cfg.mob_esp.enabled = !cfg.mob_esp.enabled,
+        ControlId::MobEspHostile => cfg.mob_esp.show_hostile = !cfg.mob_esp.show_hostile,
+        ControlId::MobEspPassive => cfg.mob_esp.show_passive = !cfg.mob_esp.show_passive,
+        ControlId::MobEspBosses => cfg.mob_esp.show_bosses = !cfg.mob_esp.show_bosses,
+        ControlId::MobEspItems => cfg.mob_esp.show_items = !cfg.mob_esp.show_items,
+        ControlId::MobEspOutline => cfg.mob_esp.show_outline = !cfg.mob_esp.show_outline,
+        ControlId::MobEspBox => cfg.mob_esp.show_box = !cfg.mob_esp.show_box,
+        ControlId::MobEspFill => cfg.mob_esp.show_fill = !cfg.mob_esp.show_fill,
+        ControlId::MobEspTracers => cfg.mob_esp.show_tracers = !cfg.mob_esp.show_tracers,
+        ControlId::MobEspThroughWalls => {
+            cfg.mob_esp.through_walls = !cfg.mob_esp.through_walls;
+        }
+        ControlId::ChunkBordersEnabled => {
+            cfg.chunk_borders.enabled = !cfg.chunk_borders.enabled;
+        }
+        ControlId::ChunkBordersSections => {
+            cfg.chunk_borders.show_sections = !cfg.chunk_borders.show_sections;
+        }
+        ControlId::ChunkBordersSubgrid => {
+            cfg.chunk_borders.show_subgrid = !cfg.chunk_borders.show_subgrid;
+        }
+        ControlId::ChunkBordersThroughWalls => {
+            cfg.chunk_borders.through_walls = !cfg.chunk_borders.through_walls;
+        }
+        ControlId::ZoomEnabled => cfg.zoom.enabled = !cfg.zoom.enabled,
+        ControlId::ZoomSmooth => cfg.zoom.smooth = !cfg.zoom.smooth,
+        ControlId::ZoomScrollZoom => cfg.zoom.scroll_zoom = !cfg.zoom.scroll_zoom,
+        ControlId::ZoomToggleMode => cfg.zoom.toggle_mode = !cfg.zoom.toggle_mode,
+        ControlId::ZoomScaleSens => cfg.zoom.scale_sensitivity = !cfg.zoom.scale_sensitivity,
+        ControlId::ShulkerViewEnabled => cfg.shulker_view.enabled = !cfg.shulker_view.enabled,
+        ControlId::ShulkerViewShowEmpty => {
+            cfg.shulker_view.show_empty = !cfg.shulker_view.show_empty;
+        }
+        ControlId::ShulkerViewDecorations => {
+            cfg.shulker_view.show_decorations = !cfg.shulker_view.show_decorations;
+        }
+        ControlId::ShulkerViewColorTint => {
+            cfg.shulker_view.color_tint = !cfg.shulker_view.color_tint;
+        }
+        ControlId::BetterTooltipsEnabled => {
+            cfg.better_tooltips.enabled = !cfg.better_tooltips.enabled;
+        }
+        ControlId::BetterTooltipsDurability => {
+            cfg.better_tooltips.show_durability = !cfg.better_tooltips.show_durability;
+        }
+        ControlId::BetterTooltipsFood => {
+            cfg.better_tooltips.show_food = !cfg.better_tooltips.show_food;
+        }
+        ControlId::BetterTooltipsBurnTime => {
+            cfg.better_tooltips.show_burn_time = !cfg.better_tooltips.show_burn_time;
+        }
+        ControlId::BetterTooltipsCompost => {
+            cfg.better_tooltips.show_compost = !cfg.better_tooltips.show_compost;
+        }
+        ControlId::BetterTooltipsRepairCost => {
+            cfg.better_tooltips.show_repair_cost = !cfg.better_tooltips.show_repair_cost;
+        }
+        ControlId::BetterTooltipsStackInfo => {
+            cfg.better_tooltips.show_stack_info = !cfg.better_tooltips.show_stack_info;
+        }
+        ControlId::AutoClickerEnabled => {
+            cfg.autoclicker.enabled = !cfg.autoclicker.enabled;
+        }
+        ControlId::AutoClickerLeft => {
+            cfg.autoclicker.left_click = !cfg.autoclicker.left_click;
+        }
+        ControlId::AutoClickerRight => {
+            cfg.autoclicker.right_click = !cfg.autoclicker.right_click;
+        }
+        ControlId::AutoClickerHoldOnly => {
+            cfg.autoclicker.hold_only = !cfg.autoclicker.hold_only;
+        }
+        ControlId::AutoClickerWeaponCooldown => {
+            cfg.autoclicker.weapon_cooldown = !cfg.autoclicker.weapon_cooldown;
+        }
         ControlId::AutoFishEnabled => cfg.autofish.enabled = !cfg.autofish.enabled,
         ControlId::AutoFishRecast => cfg.autofish.recast = !cfg.autofish.recast,
         ControlId::AutoFishDetectMotion => {
@@ -3643,6 +4220,111 @@ fn apply_slider_at_x(cfg: &mut SuiteConfig, id: ControlId, mouse_x: f32, track: 
                 return true;
             }
         }
+        ControlId::MobEspRange => {
+            let v = snap_step(
+                MOB_ESP_MIN_RANGE + ratio * (MOB_ESP_MAX_RANGE - MOB_ESP_MIN_RANGE),
+                MOB_ESP_MIN_RANGE,
+                MOB_ESP_MAX_RANGE,
+                MOB_ESP_RANGE_STEP,
+            );
+            if (cfg.mob_esp.range - v).abs() > 1e-4 {
+                cfg.mob_esp.range = v;
+                return true;
+            }
+        }
+        ControlId::MobEspLineWidth => {
+            let v = snap_step(
+                MOB_ESP_MIN_LINE_WIDTH + ratio * (MOB_ESP_MAX_LINE_WIDTH - MOB_ESP_MIN_LINE_WIDTH),
+                MOB_ESP_MIN_LINE_WIDTH,
+                MOB_ESP_MAX_LINE_WIDTH,
+                MOB_ESP_LINE_WIDTH_STEP,
+            ) as f32;
+            if (cfg.mob_esp.line_width - v).abs() > 1e-4 {
+                cfg.mob_esp.line_width = v;
+                return true;
+            }
+        }
+        ControlId::MobEspFillAlpha => {
+            let v = snap_step(
+                MOB_ESP_MIN_FILL_ALPHA + ratio * (MOB_ESP_MAX_FILL_ALPHA - MOB_ESP_MIN_FILL_ALPHA),
+                MOB_ESP_MIN_FILL_ALPHA,
+                MOB_ESP_MAX_FILL_ALPHA,
+                MOB_ESP_FILL_ALPHA_STEP,
+            ) as f32;
+            if (cfg.mob_esp.fill_alpha - v).abs() > 1e-4 {
+                cfg.mob_esp.fill_alpha = v;
+                return true;
+            }
+        }
+        ControlId::ChunkBordersRadius => {
+            let v = snap_step(
+                f64::from(CHUNK_BORDERS_MIN_RADIUS)
+                    + ratio * f64::from(CHUNK_BORDERS_MAX_RADIUS - CHUNK_BORDERS_MIN_RADIUS),
+                f64::from(CHUNK_BORDERS_MIN_RADIUS),
+                f64::from(CHUNK_BORDERS_MAX_RADIUS),
+                1.0,
+            )
+            .round() as u32;
+            if cfg.chunk_borders.radius != v {
+                cfg.chunk_borders.radius = v;
+                return true;
+            }
+        }
+        ControlId::ChunkBordersLineWidth => {
+            let v = snap_step(
+                CHUNK_BORDERS_MIN_LINE_WIDTH
+                    + ratio * (CHUNK_BORDERS_MAX_LINE_WIDTH - CHUNK_BORDERS_MIN_LINE_WIDTH),
+                CHUNK_BORDERS_MIN_LINE_WIDTH,
+                CHUNK_BORDERS_MAX_LINE_WIDTH,
+                CHUNK_BORDERS_LINE_WIDTH_STEP,
+            ) as f32;
+            if (cfg.chunk_borders.line_width - v).abs() > 1e-4 {
+                cfg.chunk_borders.line_width = v;
+                return true;
+            }
+        }
+        ControlId::ZoomFactor => {
+            let v = snap_step(
+                ZOOM_MIN_FACTOR + ratio * (ZOOM_MAX_FACTOR - ZOOM_MIN_FACTOR),
+                ZOOM_MIN_FACTOR,
+                ZOOM_MAX_FACTOR,
+                ZOOM_FACTOR_STEP,
+            );
+            if (cfg.zoom.factor - v).abs() > 1e-4 {
+                cfg.zoom.factor = v;
+                return true;
+            }
+        }
+        ControlId::AutoClickerMinCps => {
+            let v = snap_step(
+                AUTOCLICK_MIN_CPS + ratio * (AUTOCLICK_MAX_CPS - AUTOCLICK_MIN_CPS),
+                AUTOCLICK_MIN_CPS,
+                AUTOCLICK_MAX_CPS,
+                AUTOCLICK_CPS_STEP,
+            );
+            if (cfg.autoclicker.min_cps - v).abs() > 1e-4 {
+                cfg.autoclicker.min_cps = v;
+                if cfg.autoclicker.max_cps < v {
+                    cfg.autoclicker.max_cps = v;
+                }
+                return true;
+            }
+        }
+        ControlId::AutoClickerMaxCps => {
+            let v = snap_step(
+                AUTOCLICK_MIN_CPS + ratio * (AUTOCLICK_MAX_CPS - AUTOCLICK_MIN_CPS),
+                AUTOCLICK_MIN_CPS,
+                AUTOCLICK_MAX_CPS,
+                AUTOCLICK_CPS_STEP,
+            );
+            if (cfg.autoclicker.max_cps - v).abs() > 1e-4 {
+                cfg.autoclicker.max_cps = v;
+                if cfg.autoclicker.min_cps > v {
+                    cfg.autoclicker.min_cps = v;
+                }
+                return true;
+            }
+        }
         _ => {}
     }
     false
@@ -3707,6 +4389,34 @@ fn set_color(cfg: &mut SuiteConfig, id: ControlId, rgb: u32) -> bool {
             cfg.newchunks.old_color = rgb;
             true
         }
+        ControlId::MobEspHostileColor if cfg.mob_esp.hostile_color != rgb => {
+            cfg.mob_esp.hostile_color = rgb;
+            true
+        }
+        ControlId::MobEspPassiveColor if cfg.mob_esp.passive_color != rgb => {
+            cfg.mob_esp.passive_color = rgb;
+            true
+        }
+        ControlId::MobEspBossColor if cfg.mob_esp.boss_color != rgb => {
+            cfg.mob_esp.boss_color = rgb;
+            true
+        }
+        ControlId::MobEspItemColor if cfg.mob_esp.item_color != rgb => {
+            cfg.mob_esp.item_color = rgb;
+            true
+        }
+        ControlId::ChunkBordersCornerColor if cfg.chunk_borders.corner_color != rgb => {
+            cfg.chunk_borders.corner_color = rgb;
+            true
+        }
+        ControlId::ChunkBordersBorderColor if cfg.chunk_borders.border_color != rgb => {
+            cfg.chunk_borders.border_color = rgb;
+            true
+        }
+        ControlId::ChunkBordersSubgridColor if cfg.chunk_borders.subgrid_color != rgb => {
+            cfg.chunk_borders.subgrid_color = rgb;
+            true
+        }
         _ => false,
     }
 }
@@ -3734,6 +4444,13 @@ fn apply_color_channel_at_x(
         ControlId::ElytraCityColor => cfg.elytra.city_color,
         ControlId::NewChunksNewColor => cfg.newchunks.new_color,
         ControlId::NewChunksOldColor => cfg.newchunks.old_color,
+        ControlId::MobEspHostileColor => cfg.mob_esp.hostile_color,
+        ControlId::MobEspPassiveColor => cfg.mob_esp.passive_color,
+        ControlId::MobEspBossColor => cfg.mob_esp.boss_color,
+        ControlId::MobEspItemColor => cfg.mob_esp.item_color,
+        ControlId::ChunkBordersCornerColor => cfg.chunk_borders.corner_color,
+        ControlId::ChunkBordersBorderColor => cfg.chunk_borders.border_color,
+        ControlId::ChunkBordersSubgridColor => cfg.chunk_borders.subgrid_color,
         _ => return false,
     };
     let shift = match ch {
@@ -3843,7 +4560,7 @@ mod tests {
         assert!(canvas.texts.iter().any(|t| t == "MOVEMENT"));
         assert!(canvas.texts.iter().any(|t| t == "INTERACTION"));
         assert!(canvas.texts.iter().any(|t| t == "CLIENT"));
-        assert!(canvas.texts.iter().any(|t| t == "SAFE MODE: OFF"));
+        assert!(canvas.texts.iter().any(|t| t == "SAFE MODE: ON"));
 
         // Render every module's settings modal
         for &tab in &Tab::ALL {
@@ -3867,7 +4584,8 @@ mod tests {
 
     #[test]
     fn renders_live_rebound_keybinds_on_plates_modals_and_footer() {
-        let cfg = SuiteConfig::default();
+        let mut cfg = SuiteConfig::default();
+        cfg.safe_mode = false;
         let mut kb = SuiteKeybinds::default();
         kb.set(KEY_MENU, "key.keyboard.f8".to_owned(), 0);
         kb.set(KEY_BOATFLY, "key.keyboard.z".to_owned(), 0);
@@ -3882,10 +4600,16 @@ mod tests {
         assert!(canvas.texts.iter().any(|t| t == "Z"));
         assert!(canvas.texts.iter().any(|t| t == "M"));
 
+        cfg.safe_mode = true;
         panel.open_module_settings(Tab::BoatFly);
         let mut modal_canvas = MockCanvas::new(640.0, 360.0);
         panel.render(&mut modal_canvas, [0.0, 0.0], &cfg, ctx);
-        assert!(modal_canvas.texts.iter().any(|t| t == "Enable Boat Fly [Z]"));
+        assert!(
+            modal_canvas
+                .texts
+                .iter()
+                .any(|t| t == "Enable Boat Fly [Z] [SAFE]")
+        );
     }
 
     #[test]
@@ -3897,16 +4621,46 @@ mod tests {
         panel.last_screen_size = [640.0, 360.0];
         panel.ensure_layout(panel.last_screen_size);
 
-        // Left-click Gamma (index 1 in RENDER plate) toggles it ON immediately
+        // Safe Mode defaults to ON — render tweaks work while non-render modules are blocked
+        assert!(cfg.safe_mode);
+        let top = TopBarRects::compute(panel.last_screen_size);
+        let safe_pt = [top.btn_safe_mode[0] + 10.0, top.btn_safe_mode[1] + 9.0];
+
+        // Left-click Gamma (index 1 in RENDER plate) toggles it ON immediately even in Safe Mode
         let gamma_pt = plate_entry_center(&panel, TabCategory::Render, 1);
         let act = panel.mouse_pressed(gamma_pt, 0, &mut cfg, ctx);
         assert!(act.config_changed);
         assert!(cfg.gamma.enabled);
 
-        // Left-click Freecam (index 8 in RENDER plate) triggers toggle_freecam
-        let fc_pt = plate_entry_center(&panel, TabCategory::Render, 8);
+        // Left-click Freecam (index 10 in RENDER plate) triggers toggle_freecam
+        let fc_pt = plate_entry_center(&panel, TabCategory::Render, 10);
         let act = panel.mouse_pressed(fc_pt, 0, &mut cfg, ctx);
         assert!(act.toggle_freecam);
+
+        // Attempting to enable Timer while Safe Mode is ON is blocked
+        let timer_pt = plate_entry_center(&panel, TabCategory::Movement, 0);
+        let act = panel.mouse_pressed(timer_pt, 0, &mut cfg, ctx);
+        assert!(!act.config_changed);
+        assert!(!cfg.timer.enabled);
+
+        // Disable Safe Mode via top bar -> now Timer and AutoClicker can be enabled
+        let act = panel.mouse_pressed(safe_pt, 0, &mut cfg, ctx);
+        assert!(act.config_changed);
+        assert!(!cfg.safe_mode);
+
+        panel.mouse_pressed(timer_pt, 0, &mut cfg, ctx);
+        assert!(cfg.timer.enabled);
+        let clicker_pt = plate_entry_center(&panel, TabCategory::Interaction, 0);
+        panel.mouse_pressed(clicker_pt, 0, &mut cfg, ctx);
+        assert!(cfg.autoclicker.enabled);
+
+        // Re-enable Safe Mode -> disables Timer & AutoClicker, keeps Gamma ON
+        let act = panel.mouse_pressed(safe_pt, 0, &mut cfg, ctx);
+        assert!(act.config_changed);
+        assert!(cfg.safe_mode);
+        assert!(cfg.gamma.enabled, "render tweaks stay enabled in Safe Mode");
+        assert!(!cfg.timer.enabled, "Timer must be disabled by Safe Mode");
+        assert!(!cfg.autoclicker.enabled, "AutoClicker must be disabled by Safe Mode");
 
         // Right-click Gamma opens Gamma settings modal; drag brightness slider
         panel.mouse_pressed(gamma_pt, 1, &mut cfg, ctx);
@@ -3925,27 +4679,6 @@ mod tests {
         let esc_act = panel.key_pressed("key.keyboard.escape");
         assert!(esc_act.consumed);
         assert!(panel.open_settings.is_none());
-
-        // Enable Timer (index 0 in MOVEMENT) & AutoFish (index 0 in INTERACTION)
-        let timer_pt = plate_entry_center(&panel, TabCategory::Movement, 0);
-        panel.mouse_pressed(timer_pt, 0, &mut cfg, ctx);
-        assert!(cfg.timer.enabled);
-
-        // Trigger Safe Mode via top bar button -> disables non-render modules, keeps Gamma ON
-        let top = TopBarRects::compute(panel.last_screen_size);
-        let safe_pt = [top.btn_safe_mode[0] + 10.0, top.btn_safe_mode[1] + 9.0];
-        let act = panel.mouse_pressed(safe_pt, 0, &mut cfg, ctx);
-        assert!(act.config_changed);
-        assert!(cfg.safe_mode);
-        assert!(cfg.gamma.enabled, "render tweaks stay enabled in Safe Mode");
-        assert!(!cfg.timer.enabled, "Timer must be disabled by Safe Mode");
-        assert!(!cfg.autofish.enabled, "AutoFish must be disabled by Safe Mode");
-        assert!(!cfg.bridging_enabled, "Bridging must be disabled by Safe Mode");
-
-        // Attempting to enable Timer while Safe Mode is ON is blocked
-        let act = panel.mouse_pressed(timer_pt, 0, &mut cfg, ctx);
-        assert!(!act.config_changed);
-        assert!(!cfg.timer.enabled);
 
         // Drag RENDER plate header
         let old_pos = panel.plates[TabCategory::Render.index()].pos;

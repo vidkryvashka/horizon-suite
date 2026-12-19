@@ -16,5 +16,9 @@
   "key.souvenir.block_esp_toggle": "Toggle Block ESP",
   "key.souvenir.waypoints_toggle": "Toggle Waypoints",
   "key.souvenir.waypoint_add": "Quick Add Waypoint",
-  "key.souvenir.safe_mode_toggle": "Toggle Safe Mode"
+  "key.souvenir.safe_mode_toggle": "Toggle Safe Mode",
+  "key.souvenir.zoom": "Zoom",
+  "key.souvenir.autoclicker_toggle": "Toggle AutoClicker",
+  "key.souvenir.mob_esp_toggle": "Toggle Mob ESP",
+  "key.souvenir.chunk_borders_toggle": "Toggle Chunk Borders"
 }

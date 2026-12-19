@@ -1,7 +1,7 @@
 id = "souvenir"
 name = "Souvenir"
-version = "1.8.0"
-description = "Souvenir — all-in-one client-side utility and render client for Horizon with draggable SalHack/Meteor-style category plates, Safe Mode trigger, live keybind display, and config/souvenir.toml persistence: X-Ray, Gamma (fullbright), NoFog, Outline Player ESP, Block ESP, Waypoints (3D beacons, projected labels, Nether sync, auto-death, TOML & plain-text coordinate backups), long-range Elytra Finder, NewChunks, Freecam, Timer, Scaffold, Boat Fly, AutoFish (Anti-AFK), and Bridging assist."
+version = "1.9.0"
+description = "Souvenir — all-in-one client-side utility and render client for Horizon with draggable SalHack/Meteor-style category plates, smooth monospace GUI font, Safe Mode (default ON), live keybind display, and config/souvenir.toml persistence: X-Ray, Gamma, NoFog, Player ESP, Mob ESP, Block ESP, Chunk Borders, Waypoints, Elytra Finder, NewChunks, Freecam, Zoom (C), Shulker View, Better Tooltips, Timer, Scaffold, Boat Fly, AutoClicker, AutoFish, and Bridging."
 authors = ["horizon-sandbox", "_idom_", "squeeglii", "AdLf0208"]
 license = "MIT"
 api = "0.2"

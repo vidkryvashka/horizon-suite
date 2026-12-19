@@ -23,26 +23,32 @@
 //!   - **Boat Fly** (`boatfly`): smooth 3D flight while riding boats (WASD, Space up, Ctrl down,
 //!     hover/glide, camera yaw lock, multiplayer anti-kick, and no fall damage).
 
+mod autoclicker;
 mod autofish;
 mod block_esp;
 mod boatfly;
 mod bridging;
+mod chunk_borders;
 mod config;
 mod elytra;
 mod freecam;
 mod keybinds;
+mod mob_esp;
 mod newchunks;
 mod panel;
 mod render;
 mod scaffold;
 mod timer;
+mod tooltips;
 mod waypoints;
 mod xray;
+mod zoom;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use autoclicker::AutoClickerController;
 use autofish::{
     Action as FishAction, AfkController, AfkStrafe, BobberSnapshot, Controller as FishController,
     RodInfo, SoundCue, TickInput as FishTickInput, classify_sound,
@@ -50,34 +56,45 @@ use autofish::{
 use block_esp::{BlockEspSettings, BlockEspTarget, BlockEspTracker};
 use boatfly::{BoatFlyController, BoatFlyInput};
 use bridging::runtime::{Aabb as BridgeAabb, Block as BridgeBlock, World as BridgeWorld};
+use chunk_borders::{ChunkBordersSettings, build_border_segments};
 use config::{CONFIG_FILE_NAME, LEGACY_CONFIG_FILE_NAME, SuiteConfig};
 use elytra::{
     END_DIMENSION_ID, ElytraSettings, ElytraTracker, RenderTarget, SiteKind, cardinal_dir,
     project_within_far, relative_bearing,
 };
 use keybinds::{
-    DEFAULT_KEY_AUTOFISH, DEFAULT_KEY_BLOCK_ESP, DEFAULT_KEY_BOATFLY, DEFAULT_KEY_BRIDGING,
-    DEFAULT_KEY_ELYTRA, DEFAULT_KEY_ESP, DEFAULT_KEY_FREECAM, DEFAULT_KEY_GAMMA, DEFAULT_KEY_MENU,
+    DEFAULT_KEY_AUTOCLICKER, DEFAULT_KEY_AUTOFISH, DEFAULT_KEY_BLOCK_ESP, DEFAULT_KEY_BOATFLY,
+    DEFAULT_KEY_BRIDGING, DEFAULT_KEY_CHUNK_BORDERS, DEFAULT_KEY_ELYTRA, DEFAULT_KEY_ESP,
+    DEFAULT_KEY_FREECAM, DEFAULT_KEY_GAMMA, DEFAULT_KEY_MENU, DEFAULT_KEY_MOB_ESP,
     DEFAULT_KEY_NEWCHUNKS, DEFAULT_KEY_NOFOG, DEFAULT_KEY_SAFE_MODE, DEFAULT_KEY_SCAFFOLD,
     DEFAULT_KEY_TIMER, DEFAULT_KEY_WAYPOINT_ADD, DEFAULT_KEY_WAYPOINTS, DEFAULT_KEY_XRAY,
-    KEY_AUTOFISH, KEY_BLOCK_ESP, KEY_BOATFLY, KEY_BRIDGING, KEY_ELYTRA, KEY_ESP, KEY_FREECAM,
-    KEY_GAMMA, KEY_MENU, KEY_NEWCHUNKS, KEY_NOFOG, KEY_SAFE_MODE, KEY_SCAFFOLD, KEY_TIMER,
-    KEY_WAYPOINT_ADD, KEY_WAYPOINTS, KEY_XRAY, SuiteKeybinds,
+    DEFAULT_KEY_ZOOM, KEY_AUTOCLICKER, KEY_AUTOFISH, KEY_BLOCK_ESP, KEY_BOATFLY, KEY_BRIDGING,
+    KEY_CHUNK_BORDERS, KEY_ELYTRA, KEY_ESP, KEY_FREECAM, KEY_GAMMA, KEY_MENU, KEY_MOB_ESP,
+    KEY_NEWCHUNKS, KEY_NOFOG, KEY_SAFE_MODE, KEY_SCAFFOLD, KEY_TIMER, KEY_WAYPOINT_ADD,
+    KEY_WAYPOINTS, KEY_XRAY, KEY_ZOOM, SuiteKeybinds,
 };
+use mob_esp::{MobEspSettings, classify_entity_kind};
 use mod_api::{
     self, BlockMetadata, BlockPart, BlockRenderVisibilityEvent, CameraPoseEvent, CameraType,
-    ClientChatEvent, ClientDisconnectingEvent, ClientHost, ClientLevelUnloadEvent,
-    ClientTickPostEvent, ConfigPath, DrawContext, EntityOutlineEvent, Flow, FogType,
-    GuiRenderPostEvent, Hand, Hooks, HostBlockStates, HostSide, Identifier, InputKeyEvent,
-    InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent, KeyAction,
-    KeyRegistration, LevelRef, LoopContext, MouseScrollingEvent, MovementInputEvent,
-    PlaySoundEvent, PlayerRef, Registrar, RegistrationContext, RenderFogEvent, RenderLevelStage,
-    RenderLevelStageEvent, RenderNameTagEvent, RenderPlayerPreEvent, RightClickItemEvent,
-    ScreenCharTypedPreEvent, ScreenClosingEvent, ScreenKeyPressedPreEvent,
+    ClickInput, ClientChatEvent, ClientClickInputEvent, ClientDisconnectingEvent, ClientHost,
+    ClientLevelUnloadEvent, ClientTickPostEvent, ComputeFovEvent, ConfigPath, DrawContext,
+    EntityOutlineEvent, Flow, FogType, GuiDraw, GuiRenderPostEvent, Hand, Hooks, HostBlockStates,
+    HostSide, Identifier, InputKeyEvent, InteractionAttempt, InteractionKey,
+    InteractionKeyMappingTriggeredEvent, ItemTooltipEvent, KeyAction, KeyRegistration, LevelRef,
+    LoopContext, MouseScrollingEvent, MovementInputEvent, PlaySoundEvent, PlayerRef,
+    PlayerTurnEvent, Registrar, RegistrationContext, RenderFogEvent, RenderLevelStage,
+    RenderLevelStageEvent, RenderNameTagEvent, RenderPlayerPreEvent, RenderTooltipPreEvent,
+    RightClickItemEvent, ScreenCharTypedPreEvent, ScreenClosingEvent, ScreenKeyPressedPreEvent,
     ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
     ServerboundPlayPacket, Text, TickTargetMillisEvent, WorldDepth, WorldLine, WorldQuad,
 };
+use mod_api::text::TextStyle;
+use tooltips::{
+    SHULKER_COLS, SHULKER_ROWS, SHULKER_SLOTS, ShulkerViewSettings, build_better_tooltip_lines,
+    compute_shulker_box_origin, extract_shulker_slots, is_shulker_box_id, shulker_accent_rgb,
+};
+use zoom::ZoomController;
 use newchunks::{ChunkAge, ChunkRenderTarget, NewChunksSettings, NewChunksTracker};
 use panel::{PanelAction, PanelCanvas, PanelContext, PanelState};
 use render::{
@@ -156,6 +173,8 @@ struct SharedState {
     seen_players: HashSet<u32>,
     fish: FishController,
     fish_afk: AfkController,
+    autoclicker_ctrl: AutoClickerController,
+    zoom_ctrl: ZoomController,
     sounds: Vec<SoundCue>,
     panel: PanelState,
     keybinds: SuiteKeybinds,
@@ -193,6 +212,8 @@ impl Default for SharedState {
             seen_players: HashSet::new(),
             fish: FishController::default(),
             fish_afk: AfkController::default(),
+            autoclicker_ctrl: AutoClickerController::default(),
+            zoom_ctrl: ZoomController::default(),
             sounds: Vec::new(),
             panel: PanelState::default(),
             keybinds: SuiteKeybinds::default(),
@@ -221,7 +242,7 @@ impl Default for SharedState {
 }
 
 static STATE: OnceLock<Mutex<SharedState>> = OnceLock::new();
-static BRIDGING_ENABLED: AtomicBool = AtomicBool::new(true);
+static BRIDGING_ENABLED: AtomicBool = AtomicBool::new(false);
 static ELYTRA_SCAN_DUE: AtomicBool = AtomicBool::new(false);
 static KEYBIND_SYNC_DUE: AtomicBool = AtomicBool::new(true);
 static NEWCHUNKS_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -293,6 +314,7 @@ fn enforce_safe_mode_runtime(guard: &mut SharedState) {
         guard.fish.reset();
         let interval = guard.cfg.autofish.afk_interval_secs;
         guard.fish_afk.reset(interval);
+        guard.autoclicker_ctrl.reset();
         guard.sounds.clear();
     }
     sync_atomics(&guard.cfg);
@@ -725,35 +747,83 @@ pub fn step_boat_fly(camera_yaw: f32, boat_yaw: f32, on_ground: bool) -> Option<
         .step(settings, input, camera_yaw, boat_yaw, on_ground)
 }
 
-struct DrawContextCanvas<'a>(&'a mut dyn DrawContext);
+const GUI_MONO_FONT_ID: &str = "souvenir:mono";
+
+fn styled_mono_text(s: &str, hex_color: Option<&str>) -> Text {
+    let mut style = TextStyle::default();
+    style.font = Some(GUI_MONO_FONT_ID.to_owned());
+    if let Some(hex) = hex_color {
+        style.color = Some(hex.to_owned());
+    }
+    Text::literal(s).with_style(style)
+}
+
+fn draw_gui_text(
+    draw: &mut dyn DrawContext,
+    use_mono: bool,
+    text: &str,
+    at: [f32; 2],
+    argb: u32,
+    shadow: bool,
+) {
+    if use_mono {
+        let cmd = GuiDraw::Text {
+            text: styled_mono_text(text, None),
+            x: at[0].round() as i32,
+            y: at[1].round() as i32,
+            color: argb,
+            shadow,
+        };
+        if draw.gui_paint(&[cmd]).is_ok() {
+            return;
+        }
+    }
+    draw.text(text, at, argb, shadow);
+}
+
+fn measure_gui_text(host: &dyn ClientHost, draw: &dyn DrawContext, use_mono: bool, text: &str) -> f32 {
+    if use_mono
+        && let Ok(w) = host.text_width(&styled_mono_text(text, None))
+        && w > 0
+    {
+        return w as f32;
+    }
+    draw.text_width(text)
+}
+
+struct DrawContextCanvas<'a> {
+    host: &'a dyn ClientHost,
+    draw: &'a mut dyn DrawContext,
+    use_mono: bool,
+}
 
 impl PanelCanvas for DrawContextCanvas<'_> {
     fn size(&self) -> [f32; 2] {
-        self.0.size()
+        self.draw.size()
     }
 
     fn fill(&mut self, rect: [f32; 4], argb: u32) {
-        self.0.fill(rect, argb);
+        self.draw.fill(rect, argb);
     }
 
     fn fill_gradient(&mut self, rect: [f32; 4], top_argb: u32, bottom_argb: u32) {
-        self.0.fill_gradient(rect, top_argb, bottom_argb);
+        self.draw.fill_gradient(rect, top_argb, bottom_argb);
     }
 
     fn text(&mut self, text: &str, at: [f32; 2], argb: u32, shadow: bool) {
-        self.0.text(text, at, argb, shadow);
+        draw_gui_text(self.draw, self.use_mono, text, at, argb, shadow);
     }
 
     fn text_width(&self, text: &str) -> f32 {
-        self.0.text_width(text)
+        measure_gui_text(self.host, self.draw, self.use_mono, text)
     }
 
     fn push_clip(&mut self, rect: [f32; 4]) {
-        let _ = self.0.push_clip(rect);
+        let _ = self.draw.push_clip(rect);
     }
 
     fn pop_clip(&mut self) {
-        let _ = self.0.pop_clip();
+        let _ = self.draw.pop_clip();
     }
 }
 
@@ -886,6 +956,8 @@ fn reset_world_state() {
         guard.fish.reset();
         let afk_interval = guard.cfg.autofish.afk_interval_secs;
         guard.fish_afk.reset(afk_interval);
+        guard.autoclicker_ctrl.reset();
+        guard.zoom_ctrl.reset();
         guard.sounds.clear();
         guard.close_panel_requested = false;
         guard.toggle_freecam_requested = false;
@@ -1250,6 +1322,251 @@ fn draw_player_esp(
     }
     if !lines.is_empty() {
         let _ = event.draw.lines(&lines);
+    }
+}
+
+fn draw_mob_esp(
+    host: &dyn ClientHost,
+    event: &mut RenderLevelStageEvent<'_>,
+    cfg: MobEspSettings,
+) {
+    if !cfg.enabled || (!cfg.show_box && !cfg.show_fill && !cfg.show_tracers) {
+        return;
+    }
+    let Some(local_player) = host.local_player() else {
+        return;
+    };
+    let Some(level) = local_player.level(host) else {
+        return;
+    };
+    let local_entity = local_player.entity();
+    let cam_pos = event.view.camera;
+    let r = cfg.range;
+    let scan_min = [cam_pos[0] - r, cam_pos[1] - r, cam_pos[2] - r];
+    let scan_max = [cam_pos[0] + r, cam_pos[1] + r, cam_pos[2] + r];
+    let Some(entities) = level.entities_in(host, scan_min, scan_max) else {
+        return;
+    };
+
+    let depth = if cfg.through_walls {
+        WorldDepth::ThroughWalls
+    } else {
+        WorldDepth::Tested
+    };
+    let tracer_from = if cfg.show_tracers {
+        host.camera()
+            .map(|c| tracer_origin(cam_pos, c.yaw, c.pitch))
+    } else {
+        None
+    };
+
+    let usage = event.draw.usage();
+    let mut line_budget = usage.line_capacity.saturating_sub(usage.lines) as usize;
+    let mut quad_budget = usage.quad_capacity.saturating_sub(usage.quads) as usize;
+
+    let mut lines: Vec<WorldLine> = Vec::new();
+    let mut quads: Vec<WorldQuad> = Vec::new();
+    let mut drawn_ids: HashSet<u32> = HashSet::new();
+
+    for entity in entities {
+        let eid = entity.id();
+        if entity == local_entity || !drawn_ids.insert(eid) {
+            continue;
+        }
+        let Some(kind) = entity.kind(host) else {
+            continue;
+        };
+        let kind_id = kind.id(host);
+        let Some(cat) = classify_entity_kind(&kind_id) else {
+            continue;
+        };
+        if !cfg.includes(cat) {
+            continue;
+        }
+        let Some([bmin, bmax]) = entity.bounding_box(host).or_else(|| {
+            entity.position(host).map(|p| {
+                (
+                    [p[0] - 0.35, p[1], p[2] - 0.35],
+                    [p[0] + 0.35, p[1] + 1.0, p[2] + 0.35],
+                )
+            })
+            .map(|(a, b)| [a, b])
+        }) else {
+            continue;
+        };
+        let center = box_center(bmin, bmax);
+        if !within_range(cam_pos, center, r) {
+            continue;
+        }
+        let rgb = cfg.color_for(cat);
+
+        if cfg.show_fill && cfg.fill_alpha > 0.0 && quad_budget >= 6 {
+            let fill_color = pack_argb(rgb, cfg.fill_alpha);
+            for corners in box_faces(bmin, bmax) {
+                quads.push(WorldQuad::new(corners, fill_color, depth));
+            }
+            quad_budget -= 6;
+        }
+
+        if cfg.show_box && line_budget >= 12 {
+            let edge_color = pack_argb(rgb, 1.0);
+            for (from, to) in box_edges(bmin, bmax) {
+                lines.push(WorldLine::new(from, to, edge_color, cfg.line_width, depth));
+            }
+            line_budget -= 12;
+        }
+
+        if let Some(origin) = tracer_from
+            && line_budget >= 1
+        {
+            let tracer_color = pack_argb(rgb, 0.85);
+            lines.push(WorldLine::new(
+                origin,
+                center,
+                tracer_color,
+                cfg.line_width,
+                depth,
+            ));
+            line_budget -= 1;
+        }
+    }
+
+    if !quads.is_empty() {
+        let _ = event.draw.quads(&quads);
+    }
+    if !lines.is_empty() {
+        let _ = event.draw.lines(&lines);
+    }
+}
+
+fn draw_chunk_borders(
+    event: &mut RenderLevelStageEvent<'_>,
+    cfg: ChunkBordersSettings,
+    player_pos: [f64; 3],
+) {
+    if !cfg.enabled {
+        return;
+    }
+    let segments = build_border_segments(player_pos, cfg, -64, 320);
+    if segments.is_empty() {
+        return;
+    }
+    let depth = if cfg.through_walls {
+        WorldDepth::ThroughWalls
+    } else {
+        WorldDepth::Tested
+    };
+    let usage = event.draw.usage();
+    let budget = usage.line_capacity.saturating_sub(usage.lines) as usize;
+    if budget == 0 {
+        return;
+    }
+    let lines: Vec<WorldLine> = segments
+        .into_iter()
+        .take(budget)
+        .map(|s| WorldLine::new(s.from, s.to, pack_argb(s.rgb, s.alpha), cfg.line_width, depth))
+        .collect();
+    if !lines.is_empty() {
+        let _ = event.draw.lines(&lines);
+    }
+}
+
+fn draw_shulker_preview(
+    host: &dyn ClientHost,
+    draw: &mut dyn DrawContext,
+    stack: &mod_api::ItemStack,
+    cfg: ShulkerViewSettings,
+    use_mono: bool,
+    place: mod_api::TooltipPlace,
+    screen_w: i32,
+    screen_h: i32,
+) {
+    if !cfg.enabled {
+        return;
+    }
+    let item_id = stack.item().id(host);
+    if !is_shulker_box_id(&item_id) {
+        return;
+    }
+    let slots = extract_shulker_slots(host, stack);
+    let occupied = slots.iter().filter(|s| s.is_some()).count();
+    if occupied == 0 && !cfg.show_empty {
+        return;
+    }
+
+    const PAD: f32 = 5.0;
+    const HEADER_H: f32 = 14.0;
+    const CELL: f32 = 18.0;
+    let grid_w = (SHULKER_COLS as f32) * CELL;
+    let grid_h = (SHULKER_ROWS as f32) * CELL;
+    let box_w = grid_w + PAD * 2.0;
+    let box_h = HEADER_H + grid_h + PAD * 2.0;
+
+    let [bx, by] = compute_shulker_box_origin(
+        place.x as f32,
+        place.y as f32,
+        box_w,
+        box_h,
+        screen_w.max(320) as f32,
+        screen_h.max(240) as f32,
+    );
+
+    let accent_rgb = if cfg.color_tint {
+        shulker_accent_rgb(&item_id)
+    } else {
+        0x0038_BDF8
+    };
+    let accent = 0xFF00_0000 | accent_rgb;
+
+    // Shadow, border, dark glass body, and colored top accent bar
+    draw.fill([bx + 2.0, by + 2.0, box_w, box_h], 0x6600_0000);
+    draw.fill([bx - 1.0, by - 1.0, box_w + 2.0, box_h + 2.0], 0xFF28_3548);
+    draw.fill([bx, by, box_w, box_h], 0xEE0F_141E);
+    draw.fill_gradient([bx, by, box_w, HEADER_H], 0xFF18_2130, 0xFF12_1926);
+    draw.fill([bx, by, box_w, 2.0], accent);
+    draw.fill([bx, by + HEADER_H - 1.0, box_w, 1.0], 0xFF21_2C3E);
+
+    let raw_title = host.hover_name(stack);
+    let title = if raw_title.is_empty() {
+        "Shulker Box".to_owned()
+    } else if raw_title.chars().count() > 20 {
+        let truncated: String = raw_title.chars().take(19).collect();
+        format!("{truncated}...")
+    } else {
+        raw_title
+    };
+    draw_gui_text(draw, use_mono, &title, [bx + PAD, by + 4.0], 0xFFF8_FAFC, true);
+
+    let count_str = format!("{occupied}/{SHULKER_SLOTS}");
+    let cw = measure_gui_text(host, draw, use_mono, &count_str);
+    draw_gui_text(
+        draw,
+        use_mono,
+        &count_str,
+        [bx + box_w - PAD - cw, by + 4.0],
+        accent,
+        false,
+    );
+
+    // 9x3 item grid
+    let gx0 = bx + PAD;
+    let gy0 = by + HEADER_H + PAD;
+    for (idx, maybe_item) in slots.iter().enumerate() {
+        let col = (idx % SHULKER_COLS) as f32;
+        let row = (idx / SHULKER_COLS) as f32;
+        let cx = gx0 + col * CELL;
+        let cy = gy0 + row * CELL;
+        // Recessed slot background
+        draw.fill([cx, cy, CELL - 1.0, CELL - 1.0], 0xCC18_202E);
+        draw.fill([cx, cy, CELL - 1.0, 1.0], 0xFF0A_0E15);
+        draw.fill([cx, cy, 1.0, CELL - 1.0], 0xFF0A_0E15);
+        if let Some(slot_stack) = maybe_item {
+            let icon_at = [cx + 0.5, cy + 0.5];
+            let _ = draw.item_stack(slot_stack, icon_at, 16.0);
+            if cfg.show_decorations {
+                draw.gui_draw_item_decorations_with(slot_stack, icon_at, None);
+            }
+        }
     }
 }
 
@@ -2114,6 +2431,13 @@ impl Hooks for Mod {
                 .label("key.souvenir.waypoint_add"),
             KeyRegistration::new(KEY_SAFE_MODE, DEFAULT_KEY_SAFE_MODE)
                 .label("key.souvenir.safe_mode_toggle"),
+            KeyRegistration::new(KEY_ZOOM, DEFAULT_KEY_ZOOM).label("key.souvenir.zoom"),
+            KeyRegistration::new(KEY_AUTOCLICKER, DEFAULT_KEY_AUTOCLICKER)
+                .label("key.souvenir.autoclicker_toggle"),
+            KeyRegistration::new(KEY_MOB_ESP, DEFAULT_KEY_MOB_ESP)
+                .label("key.souvenir.mob_esp_toggle"),
+            KeyRegistration::new(KEY_CHUNK_BORDERS, DEFAULT_KEY_CHUNK_BORDERS)
+                .label("key.souvenir.chunk_borders_toggle"),
         ];
         for key in keys {
             r.register_key_mapping(key);
@@ -2151,6 +2475,119 @@ impl Hooks for Mod {
         {
             freecam::hold(input, pressed);
         }
+        if let Ok(mut guard) = state().lock()
+            && guard.keybinds.matches_zoom_key(&event.key)
+            && (!pressed || (host.playing() && host.mod_screen().is_none()))
+        {
+            let zoom_cfg = guard.cfg.zoom;
+            guard.zoom_ctrl.on_key(pressed, zoom_cfg);
+        }
+    }
+
+    fn compute_fov(&self, _: &dyn ClientHost, event: &mut ComputeFovEvent) {
+        if let Ok(guard) = state().lock() {
+            event.degrees = guard.zoom_ctrl.apply_fov(event.degrees, event.partial);
+        }
+    }
+
+    fn player_turn(&self, _: &dyn ClientHost, event: &mut PlayerTurnEvent) -> Flow {
+        let scale = zoom::turn_sensitivity_scale();
+        if scale < 0.999 {
+            event.xo *= f64::from(scale);
+            event.yo *= f64::from(scale);
+        }
+        Flow::Continue
+    }
+
+    fn client_click_input(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut ClientClickInputEvent,
+    ) -> Option<ClickInput> {
+        if event.held_repeat {
+            return None;
+        }
+        let playing = host.playing()
+            && !host.is_paused()
+            && host.mod_screen().is_none()
+            && !freecam::active();
+        let ro: &dyn ClientHost = &*host;
+        let cooldown = ro.local_attack_strength_scale(0.0).unwrap_or(1.0);
+        let out = {
+            let Ok(mut guard) = state().lock() else {
+                return None;
+            };
+            let cfg = guard.cfg.autoclicker;
+            let safe = guard.cfg.safe_mode;
+            guard.autoclicker_ctrl.step(
+                cfg,
+                safe,
+                playing,
+                event.vanilla.attack_down,
+                event.vanilla.use_down,
+                cooldown,
+            )
+        };
+        if out.attack_clicks == 0 && out.use_clicks == 0 {
+            return None;
+        }
+        let mut next = event.vanilla;
+        if out.attack_clicks > 0 {
+            next.attack_clicks = next.attack_clicks.saturating_add(out.attack_clicks);
+            next.miss_time = 0;
+        }
+        if out.use_clicks > 0 {
+            next.use_clicks = next.use_clicks.saturating_add(out.use_clicks);
+            next.right_click_delay = 0;
+            next.use_delay = 0;
+        }
+        Some(next)
+    }
+
+    fn item_tooltip(&self, host: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {
+        let (cfg, use_mono) = state()
+            .lock()
+            .map(|g| (g.cfg.better_tooltips, g.cfg.smooth_mono_font))
+            .unwrap_or_default();
+        if !cfg.enabled {
+            return;
+        }
+        let extra = build_better_tooltip_lines(host, event.stack, cfg);
+        for spec in extra {
+            let mut style = TextStyle::default();
+            style.color = Some(spec.hex_color.to_owned());
+            if use_mono {
+                style.font = Some(GUI_MONO_FONT_ID.to_owned());
+            }
+            event
+                .lines
+                .push((Text::literal(spec.text).with_style(style), u32::MAX));
+        }
+    }
+
+    fn render_tooltip_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut RenderTooltipPreEvent<'_>,
+    ) -> Flow {
+        let Some(stack) = event.stack else {
+            return Flow::Continue;
+        };
+        let (cfg, use_mono) = state()
+            .lock()
+            .map(|g| (g.cfg.shulker_view, g.cfg.smooth_mono_font))
+            .unwrap_or_default();
+        draw_shulker_preview(
+            host,
+            event.draw,
+            stack,
+            cfg,
+            use_mono,
+            *event.place,
+            event.screen_width,
+            event.screen_height,
+        );
+        Flow::Continue
     }
 
     fn movement_input(&self, host: &dyn ClientHost, event: &mut MovementInputEvent) {
@@ -2244,55 +2681,78 @@ impl Hooks for Mod {
     }
 
     fn entity_outline(&self, host: &dyn ClientHost, event: &mut EntityOutlineEvent<'_>) {
-        let (esp, is_seen, cached_nick_color) = state()
+        let (esp, mob_esp, is_seen, cached_nick_color) = state()
             .lock()
             .map(|g| {
                 let by_id = g
                     .player_nick_colors_by_id
                     .get(&event.entity_id)
                     .copied();
-                (g.cfg.esp, g.seen_players.contains(&event.entity_id), by_id)
+                (
+                    g.cfg.esp,
+                    g.cfg.mob_esp,
+                    g.seen_players.contains(&event.entity_id),
+                    by_id,
+                )
             })
-            .unwrap_or((EspSettings::default(), false, None));
-        if !esp.enabled || !esp.show_outline {
-            return;
-        }
+            .unwrap_or((EspSettings::default(), MobEspSettings::default(), false, None));
         let local_player = host.local_player();
         let is_local = local_player.is_some_and(|p| p.entity().id() == event.entity_id);
         let is_player = is_local || event.kind == PLAYER_KIND_ID || is_seen;
-        if !is_player {
+
+        if is_player {
+            if !esp.enabled || !esp.show_outline {
+                return;
+            }
+            if is_local && !esp.show_self {
+                return;
+            }
+            let target_entity = if is_local {
+                local_player.map(|p| p.entity())
+            } else {
+                host.entity(event.entity_id)
+            };
+            if !is_local
+                && let Some(origin) = local_player.and_then(|p| p.entity().position(host))
+                && let Some(target_pos) = target_entity.and_then(|e| e.position(host))
+                && !within_range(origin, target_pos, esp.range)
+            {
+                return;
+            }
+            let sneaking = target_entity.and_then(|e| e.is_shift_key_down(host)) == Some(true);
+            let nick_color = if esp.inherit_nick_color {
+                cached_nick_color.or_else(|| {
+                    let name = target_entity.and_then(|e| e.name(host))?;
+                    let by_name = state().lock().ok().and_then(|g| {
+                        g.player_nick_colors_by_name
+                            .get(&name.to_ascii_lowercase())
+                            .copied()
+                    });
+                    by_name.or_else(|| extract_legacy_color(&name, &name))
+                })
+            } else {
+                None
+            };
+            *event.outline = Some(esp.rgb_for_player(sneaking, nick_color));
             return;
         }
-        if is_local && !esp.show_self {
-            return;
-        }
-        let target_entity = if is_local {
-            local_player.map(|p| p.entity())
-        } else {
-            host.entity(event.entity_id)
-        };
-        if !is_local
-            && let Some(origin) = local_player.and_then(|p| p.entity().position(host))
-            && let Some(target_pos) = target_entity.and_then(|e| e.position(host))
-            && !within_range(origin, target_pos, esp.range)
+
+        // Mob ESP glowing silhouette outline
+        if mob_esp.enabled
+            && mob_esp.show_outline
+            && let Some(cat) = classify_entity_kind(event.kind)
+            && mob_esp.includes(cat)
         {
-            return;
+            if let Some(origin) = local_player.and_then(|p| p.entity().position(host))
+                && let Some(target_pos) = host
+                    .entity(event.entity_id)
+                    .and_then(|e| e.position(host))
+                && !within_range(origin, target_pos, mob_esp.range)
+            {
+                return;
+            }
+            *event.outline = Some(mob_esp.color_for(cat));
         }
-        let sneaking = target_entity.and_then(|e| e.is_shift_key_down(host)) == Some(true);
-        let nick_color = if esp.inherit_nick_color {
-            cached_nick_color.or_else(|| {
-                let name = target_entity.and_then(|e| e.name(host))?;
-                let by_name = state().lock().ok().and_then(|g| {
-                    g.player_nick_colors_by_name
-                        .get(&name.to_ascii_lowercase())
-                        .copied()
-                });
-                by_name.or_else(|| extract_legacy_color(&name, &name))
-            })
-        } else {
-            None
-        };
-        *event.outline = Some(esp.rgb_for_player(sneaking, nick_color));
     }
 
     fn camera_pose(&self, _: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
@@ -2316,7 +2776,15 @@ impl Hooks for Mod {
                 }
                 Flow::Cancel
             }
-            None => Flow::Continue,
+            None => {
+                if let Ok(mut guard) = state().lock() {
+                    let zoom_cfg = guard.cfg.zoom;
+                    if guard.zoom_ctrl.on_scroll(steps as f64, zoom_cfg) {
+                        return Flow::Cancel;
+                    }
+                }
+                Flow::Continue
+            }
         }
     }
 
@@ -2431,7 +2899,11 @@ impl Hooks for Mod {
             waypoint_world_label: &wp_world_label,
             waypoint_total_count: wp_total,
         };
-        let mut canvas = DrawContextCanvas(event.draw);
+        let mut canvas = DrawContextCanvas {
+            host,
+            draw: event.draw,
+            use_mono: cfg_snapshot.smooth_mono_font,
+        };
         guard
             .panel
             .render(&mut canvas, event.screen.mouse, &cfg_snapshot, ctx);
@@ -2675,14 +3147,16 @@ impl Hooks for Mod {
             return;
         }
         let cam_pos = event.view.camera;
-        let player_y = host
+        let player_pos = host
             .local_player()
             .and_then(|p| p.entity().position(host))
-            .map(|p| p[1])
-            .unwrap_or(cam_pos[1]);
+            .unwrap_or(cam_pos);
+        let player_y = player_pos[1];
 
         let (
             esp,
+            mob_esp,
+            chunk_borders,
             seen_players,
             elytra_cfg,
             elytra_targets,
@@ -2725,6 +3199,8 @@ impl Hooks for Mod {
                 };
                 (
                     g.cfg.esp,
+                    g.cfg.mob_esp,
+                    g.cfg.chunk_borders,
                     g.seen_players.clone(),
                     g.cfg.elytra,
                     e_targets,
@@ -2738,6 +3214,8 @@ impl Hooks for Mod {
             }
             Err(_) => (
                 EspSettings::default(),
+                MobEspSettings::default(),
+                ChunkBordersSettings::default(),
                 HashSet::new(),
                 ElytraSettings::default(),
                 Vec::new(),
@@ -2749,8 +3227,10 @@ impl Hooks for Mod {
                 Vec::new(),
             ),
         };
+        draw_chunk_borders(event, chunk_borders, player_pos);
         draw_newchunks(event, nc_cfg, player_y, &nc_targets);
         draw_block_esp(host, event, block_esp_cfg, &block_esp_targets);
+        draw_mob_esp(host, event, mob_esp);
         draw_player_esp(host, event, esp, &seen_players);
         draw_elytra_esp(host, event, elytra_cfg, &elytra_targets);
         draw_waypoints_world(host, event, wp_cfg, &wp_targets);
@@ -3119,6 +3599,56 @@ impl Hooks for Mod {
             );
         }
 
+        while host.consume_click(ID, KEY_AUTOCLICKER) {
+            if cfg.safe_mode {
+                notify(
+                    host,
+                    chat_feedback,
+                    "[Souvenir] AutoClicker blocked by Safe Mode (render tweaks only)",
+                );
+            } else {
+                cfg.autoclicker.enabled = !cfg.autoclicker.enabled;
+                cfg_dirty = true;
+                notify(
+                    host,
+                    chat_feedback,
+                    if cfg.autoclicker.enabled {
+                        "[Souvenir] AutoClicker: ON"
+                    } else {
+                        "[Souvenir] AutoClicker: OFF"
+                    },
+                );
+            }
+        }
+
+        while host.consume_click(ID, KEY_MOB_ESP) {
+            cfg.mob_esp.enabled = !cfg.mob_esp.enabled;
+            cfg_dirty = true;
+            notify(
+                host,
+                chat_feedback,
+                if cfg.mob_esp.enabled {
+                    "[Souvenir] Mob ESP: ON"
+                } else {
+                    "[Souvenir] Mob ESP: OFF"
+                },
+            );
+        }
+
+        while host.consume_click(ID, KEY_CHUNK_BORDERS) {
+            cfg.chunk_borders.enabled = !cfg.chunk_borders.enabled;
+            cfg_dirty = true;
+            notify(
+                host,
+                chat_feedback,
+                if cfg.chunk_borders.enabled {
+                    "[Souvenir] Chunk Borders: ON"
+                } else {
+                    "[Souvenir] Chunk Borders: OFF"
+                },
+            );
+        }
+
         while host.consume_click(ID, KEY_WAYPOINT_ADD) {
             if let Some(pos) = current_player_block_pos(&*host)
                 && let Ok(mut guard) = state().lock()
@@ -3311,7 +3841,12 @@ impl Hooks for Mod {
             }
         }
 
-        // 3. Drive Freecam tick
+        // 3. Drive Zoom & Freecam tick
+        let playing_now = host.playing() && host.mod_screen().is_none();
+        if let Ok(mut guard) = state().lock() {
+            let zoom_cfg = guard.cfg.zoom;
+            guard.zoom_ctrl.tick(zoom_cfg, playing_now);
+        }
         if freecam::active() {
             if host.camera_entity().is_none() {
                 exit_freecam(host);

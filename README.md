@@ -1,6 +1,6 @@
-# Souvenir (`souvenir`) — v1.8.0
+# Souvenir (`souvenir`) — v1.9.0
 
-All-in-one client-side Rust native utility and render client for **Horizon** (Minecraft `26.3`), featuring a **SalHack / Meteor-style draggable ClickGUI**, **Safe Mode** (render-tweaks-only killswitch), live keybind sync, persistent TOML settings, and waypoint coordinate backups.
+All-in-one client-side Rust native utility and render client for **Horizon** (Minecraft `26.3`), featuring a **SalHack / Meteor-style draggable ClickGUI** with a **smooth monospace TTF font** (`Source Code Pro`), **Safe Mode ON by default** (render-tweaks-only killswitch), live keybind sync, persistent TOML settings, and waypoint coordinate backups.
 
 > **Compatibility**: Built for **Horizon Nightly 2026-12-13** (`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`, game `26.3`, mod API `0.2`). Marked `side = "client"` — works in both **singleplayer** and **multiplayer** without requiring server-side installation.
 >
@@ -16,9 +16,10 @@ All-in-one client-side Rust native utility and render client for **Horizon** (Mi
   - **Right-click a module** (or click the **`>`** button on its right edge) to open its scrollable **Module Settings Window** (toggles, sliders, RGB color pickers, and waypoint editor). Press **`ESC`** or **`< Back`** to return to the plates.
   - **Drag a plate header** to move plates freely; **right-click a header** (or click `v`/`>`) to collapse/expand it; click **`Layout`** in the top bar to reset positions.
   - Live rebound keybind badges update automatically whenever you rebind keys in Minecraft's Controls menu.
-- **Safe Mode trigger**:
+- **Safe Mode trigger (default `ON`)**:
+  - Enabled by default (`safe_mode = true`) so non-render gameplay modules start safely disabled and locked.
   - Toggle via the **`SAFE MODE`** pill in the ClickGUI top bar, the **`Safe Mode`** row in the **CLIENT** plate, or its rebindable hotkey (**Options → Controls → Souvenir → Toggle Safe Mode**).
-  - When **Safe Mode** is ON, all non-render features (**Movement**: Timer, Scaffold, Boat Fly; **Interaction**: AutoFish, Bridging) are immediately disabled, reset, and locked against enabling, while all **Render** tweaks (including **Freecam**) remain fully usable.
+  - When **Safe Mode** is ON, all non-render features (**Movement**: Timer, Scaffold, Boat Fly; **Interaction**: AutoClicker, AutoFish, Bridging) are immediately disabled, reset, and locked against enabling, while all **Render** tweaks (including **Freecam**, **Zoom**, **Mob ESP**, **Chunk Borders**, **Shulker View**, and **Better Tooltips**) remain fully usable.
 
 ---
 
@@ -45,8 +46,8 @@ All keybinds are registered under **Options → Controls → Souvenir** and can 
 ### Client (General)
 | Module / Action | Default Key | Highlights |
 |---|---|---|
-| **ClickGUI** | `Right Shift` | Draggable, collapsible category plates (**RENDER** / **MOVEMENT** / **INTERACTION** / **CLIENT**) + Module Settings windows, live keybind sync, and `Layout` / `Save` / `Reload` / `Reset` controls. |
-| **Safe Mode** | `Unbound` *(rebindable + GUI top bar)* | Disables and locks all non-render modules (Movement & Interaction), leaving only pure Render tweaks (including Freecam) active. |
+| **ClickGUI** | `Right Shift` | Draggable, collapsible category plates (**RENDER** / **MOVEMENT** / **INTERACTION** / **CLIENT**) rendered with a smooth anti-aliased monospace TrueType font (`souvenir:mono`), Module Settings windows, live keybind sync, and `Layout` / `Save` / `Reload` / `Reset` controls. |
+| **Safe Mode** | `Unbound` *(default ON, GUI top bar)* | Enabled by default; disables and locks all non-render modules (Movement & Interaction), leaving only pure Render tweaks active. |
 
 ### Render *(Allowed in Safe Mode)*
 | Module | Default Key | Highlights |
@@ -55,11 +56,16 @@ All keybinds are registered under **Options → Controls → Souvenir** and can 
 | **Gamma** | `Unbound` | Fullbright lightmap override and configurable brightness multiplier (`1.0x`–`15.0x`) for singleplayer and multiplayer without touching `options.txt`. |
 | **NoFog** | `Unbound` | Independent fog removal toggles for atmospheric/distance, underwater, lava, and powder snow fog. |
 | **Player ESP** | `Unbound` | Native glowing player silhouette outlines (`entity_outline`), automatic nickname / team color inheritance (`Inherit Nickname / Team Color` with named, `#RRGGBB`, gradient, and legacy `§` color support + configurable fallback colors), self-view (`Show Self` in F5 / Freecam), forced name tags, optional boxes/fills/tracers, and range (`16`–`256`). |
+| **Mob ESP** | `Unbound` | Glowing entity outlines, 3D boxes, translucent fills, and crosshair tracers with independent toggles & RGB colors for **Hostile Mobs**, **Bosses** (Warden, Wither, Ender Dragon, Elder Guardian), **Passive Mobs**, and **Dropped Items**. |
 | **Block ESP** | `Unbound` | Configurable 3D highlights (wireframe boxes, translucent fills, optional tracers, see-through-walls, range `16`–`256`) with per-category toggles & RGB colors for **Spawners/Vaults**, **Chests/Storage** (chests, ender chests, barrels, shulkers, pots), **End & Nether Portals**, **Sculk/Ancient City** (shriekers, catalysts, reinforced deepslate), **Rare/Special** (beacons, amethyst, suspicious sand/gravel, creaking hearts), and optional **Valuable Ores**. |
+| **Chunk Borders** | `Unbound` | F3+G style 3D chunk boundary pillars, configurable neighbor chunk radius (`0`–`3`), 16-block vertical section rings, 4-block sub-grid, line width, through-walls toggle, and custom RGB colors. |
 | **Waypoints** | `Unbound` / `P` *(Quick Add)* | 3D horizon-clamped beacons, marker boxes, screen-projected floating name/distance/coord labels, Nether/Overworld `x8` sync, Auto Death Waypoint, in-panel name input & waypoint manager, `.wp` client chat commands (`.wp add|del|toggle|list|backup|restore`), and multi-tier coordinate backups under `config/souvenir/`. |
 | **Elytra Finder** | `Y` | Long-range (`128`–`5000` blk, default `2048`) End Ship / Elytra item frame / End City scanner, automatic singleplayer integrated-server seed prediction (+ optional manual MP `seed`), far-clip projected 3D beacons/boxes/tracers, top-left HUD compass radar, and chat discovery alerts. |
 | **NewChunks** | `Unbound` | Highlights newly generated chunks (live flowing water/lava `BlockUpdate` / `SectionBlocksUpdate`) vs previously visited chunks (pre-existing flowing fluids in loaded chunks) with configurable Y plane, range (`64`–`1024`), fill opacity, outline width, and RGB colors. |
 | **Freecam** | `Left Super` | Detached client-side flying camera (`WASD`, `Space` up, `Left Shift` down, `Left Ctrl` `2x` boost, mouse-wheel speed scaling) with toggleable noclip. Lives on the **RENDER** plate and remains available in Safe Mode. |
+| **Zoom** | `C` | Smooth FOV magnification (`1.5x`–`15.0x`, default `4.0x`), mouse-wheel zoom scaling while zoomed, hold or toggle mode, and automatic mouse sensitivity damping. |
+| **Shulker View** | *Always active (toggleable)* | Displays a sleek dark-glass **9x3 Shulker Box inventory preview** with item icons, stack counts, durability bars, and shulker dye accent tint when hovering any Shulker Box in inventories. |
+| **Better Tooltips** | *Always active (toggleable)* | Enhances item tooltips with color-coded exact durability (`remaining / max (%)`), food hunger & saturation values, furnace fuel burn duration & smeltable item count, composter chance %, anvil repair cost, and max stack / item ID / container occupancy summary. |
 
 ### Movement *(Disabled in Safe Mode)*
 | Module | Default Key | Highlights |
@@ -71,6 +77,7 @@ All keybinds are registered under **Options → Controls → Souvenir** and can 
 ### Interaction *(Disabled in Safe Mode)*
 | Module | Default Key | Highlights |
 |---|---|---|
+| **AutoClicker** | `Unbound` | Configurable left-click (Attack) and right-click (Use) auto-clicker with randomized Min/Max CPS (`1.0`–`20.0`), hold-only or continuous mode, and 1.9+ weapon attack cooldown sync. |
 | **AutoFish** | `K` | Splash-sound + bobber-motion bite detection, auto-recast, configurable reel/recast tick delays, rod durability protection, and **Anti-AFK** (subtle, zero-drift symmetric left/right micro-strafes on a configurable `10`–`120s` interval). |
 | **Bridging** | `B` | Client-side reach-around block placement over edges (vanilla `use_item_on` + `swing` packets for multiplayer servers, plus singleplayer fallback and unit-cell obstruction checks). |
 
@@ -86,7 +93,9 @@ souvenir-clinet/
 ├── README.md                   # Documentation, modules, schema & build instructions
 ├── LICENSE                     # MIT License
 ├── assets/
-│   └── souvenir/lang/en_us.json # Keybind localization strings
+│   └── souvenir/
+│       ├── font/               # Smooth monospace TrueType font (mono.json + mono.ttf)
+│       └── lang/en_us.json     # Keybind localization strings
 └── src/
     ├── lib.rs                  # Horizon Hooks registration, Safe Mode enforcement & runtime
     ├── panel.rs                # SalHack / Meteor-style ClickGUI plates & settings modal
@@ -94,14 +103,19 @@ souvenir-clinet/
     ├── config.rs               # TOML persistence (<game_folder>/config/souvenir.toml)
     ├── xray.rs                 # Lock-free X-Ray block classification & visibility filters
     ├── render.rs               # Gamma (fullbright), NoFog, and Outline Player ESP logic
+    ├── mob_esp.rs              # Mob & Entity ESP (hostile, boss, passive, dropped items)
     ├── block_esp.rs            # Configurable 3D Block ESP (spawners, chests, portals, sculk, rare)
+    ├── chunk_borders.rs        # F3+G style 3D chunk boundary & section grid renderer
     ├── waypoints.rs            # 3D/2D Waypoints, Nether/Overworld sync & coordinate file backups
     ├── elytra.rs               # Long-range End Ship / Elytra / End City scanner & seed predictor
     ├── newchunks.rs            # NewChunks flowing-fluid tracker & chunk highlight engine
     ├── freecam.rs              # Freecam movement & camera engine
+    ├── zoom.rs                 # Smooth FOV Zoom (default C), scroll zoom & sensitivity scaling
+    ├── tooltips.rs             # Shulker View (9x3 preview) & Better Item Tooltips
     ├── timer.rs                # Client game tick speed multiplier
     ├── scaffold.rs             # Automatic block-under-feet placement, safe-walk & tower engine
     ├── boatfly.rs              # 3D Boat Fly physics & multiplayer anti-kick controller
+    ├── autoclicker.rs          # Configurable CPS AutoClicker with 1.9+ weapon cooldown sync
     ├── autofish.rs             # AutoFish bite detection, rod safety & Anti-AFK controller
     ├── bridging/               # Reach-around edge block placement (SP & MP)
     └── mixins/                 # Native mixins (turn, fullbright, boatfly, newchunks, xray_lod, xray_visibility)
@@ -129,7 +143,8 @@ souvenir-clinet/
 ```toml
 [general]
 chat_feedback = true
-safe_mode = false
+safe_mode = true
+smooth_mono_font = true
 
 [freecam]
 noclip = true
