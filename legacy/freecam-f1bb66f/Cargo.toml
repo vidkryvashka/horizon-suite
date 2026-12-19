@@ -1,9 +1,0 @@
-[package]
-name = "mod-freecam_plus"
-version = "2.0.2"
-edition = "2026"
-license = "MIT"
-publish = false
-
-[dependencies]
-horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }

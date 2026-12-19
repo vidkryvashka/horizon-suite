@@ -1,0 +1,147 @@
+id = "souvenir"
+name = "Souvenir"
+version = "1.8.0"
+description = "Souvenir — all-in-one client-side utility and render client for Horizon with draggable SalHack/Meteor-style category plates, Safe Mode trigger, live keybind display, and config/souvenir.toml persistence: X-Ray, Gamma (fullbright), NoFog, Outline Player ESP, Block ESP, Waypoints (3D beacons, projected labels, Nether sync, auto-death, TOML & plain-text coordinate backups), long-range Elytra Finder, NewChunks, Freecam, Timer, Scaffold, Boat Fly, AutoFish (Anti-AFK), and Bridging assist."
+authors = ["horizon-sandbox", "_idom_", "squeeglii", "AdLf0208"]
+license = "MIT"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+
+[[native.bridge]]
+id = "settings"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "settings"
+
+[[native.bridge]]
+id = "renderer"
+kind = "GET_MUT"
+target = "horizon_client::game::Game"
+member = "renderer"
+
+[[native.bridge]]
+id = "world"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "world"
+
+[[native.bridge]]
+id = "item_frames"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "item_frames"
+
+[[native.bridge]]
+id = "pack"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "pack"
+
+[[native.bridge]]
+id = "dim"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "dim"
+
+[[native.bridge]]
+id = "level"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "level"
+
+[[native.bridge]]
+id = "remote"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "remote"
+
+[[native.bridge]]
+id = "integrated"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "integrated"
+
+[[native.bridge]]
+id = "yaw"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "yaw"
+
+[[native.bridge]]
+id = "inventory"
+kind = "GET"
+target = "horizon_client::game::Game"
+member = "inventory"
+
+[[native.mixin]]
+id = "turn"
+target = "horizon_client::game::perspective::Game<'_>::turn_player"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/turn.rs"
+bindings = [
+  { name = "xo", ty = "f64", value = "xo" },
+  { name = "yo", ty = "f64", value = "yo" },
+]
+
+[[native.mixin]]
+id = "fullbright"
+target = "horizon_client::game::render_tick::Game::tick_frame_visuals"
+kind = "AFTER_CALL"
+selector = "self.hold_fullbright"
+require = 1
+ordinal = 0
+result = "()"
+helper = "src/mixins/fullbright.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+]
+
+[[native.mixin]]
+id = "boatfly"
+target = "horizon_client::game::boats::Game::tick_boat"
+kind = "BEFORE_CALL"
+selector = "b.take_movement"
+require = 1
+ordinal = 0
+helper = "src/mixins/boatfly.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "boat", ty = "&mut Boat", value = "&mut b" },
+  { name = "controlled", ty = "bool", value = "controlled" },
+]
+
+[[native.mixin]]
+id = "newchunks"
+target = "horizon_client::game::remote::Game::server_block"
+kind = "HEAD"
+helper = "src/mixins/newchunks.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "pos", ty = "[i32; 3]", value = "pos" },
+  { name = "state", ty = "i32", value = "state" },
+]
+
+[[native.mixin]]
+id = "xray_lod"
+target = "horizon_client::game::render_settings::Game::far_terrain_choice"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/xray_lod.rs"
+
+[[native.mixin]]
+id = "xray_visibility"
+target = "horizon_client::game::native_hooks::block_render_visibility::Game::native_block_render_visibility"
+kind = "HEAD"
+helper = "src/mixins/xray_visibility.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "state", ty = "BlockStateId", value = "state" },
+  { name = "hidden", ty = "&mut bool", value = "hidden" },
+]

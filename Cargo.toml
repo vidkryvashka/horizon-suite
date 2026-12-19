@@ -1,0 +1,13 @@
+[package]
+name = "mod-souvenir"
+version = "1.8.0"
+edition = "2024"
+license = "MIT"
+description = "Souvenir — all-in-one Horizon native utility & render client (draggable SalHack/Meteor-style category plates, Safe Mode, live keybinds, X-Ray, Gamma, NoFog, Outline Player ESP, Block ESP, Waypoints with coordinate file backups, long-range Elytra Finder, NewChunks, Freecam, Timer, Scaffold, Boat Fly, AutoFish Anti-AFK, Bridging)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
